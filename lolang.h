@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdarg.h>
 
 #define LOL_ZERO ( 0 )
 #define LOL_NULL ( NULL )
@@ -41,7 +42,11 @@ typedef LoLPtr LoLValue;
 #include "scanner.h"
 #include "parser.h"
 #include "expr.h"
+#include "bytecode.h"
 
 #include "utils.h"
+
+#include "compiler.h"
+#include "object.h"
 
 #endif

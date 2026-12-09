@@ -1,3 +1,4 @@
+need object
 value = object.field
-result = func(x, y).a.b
-item = items[index]
+result = object.func(object.x, object.y).a.b
+item = object.items[object.lol.index]

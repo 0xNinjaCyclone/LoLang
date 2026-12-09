@@ -81,6 +81,7 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
         lol_parser_skip( pParser );
         if ( pParser->pCur->type != TOK_RBRACKET ) {
             lol_err_register( pParser, pParser->pCur, "lists must closed with ']'" );
+            return LOL_NULL;
         }
         
         PARSER_NEXT( pParser );
@@ -103,6 +104,7 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
                 
                 if ( pParser->pCur->type != TOK_COLON ) {
                     lol_err_register( pParser, pParser->pCur, "':' expected after key" );
+                    return LOL_NULL;
                 }
 
                 PARSER_NEXT( pParser );
@@ -118,6 +120,7 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
         lol_parser_skip( pParser );
         if ( pParser->pCur->type != TOK_RBRACE ) {
             lol_err_register( pParser, pParser->pCur, "'}' expected to close map" );
+            return LOL_NULL;
         }
 
         PARSER_NEXT( pParser );
@@ -166,6 +169,7 @@ static TreeNode *lol_expr_postfix(LoLParser *pParser, Tree *pLoLAst) {
                     if ( pParser->pCur->type != TOK_RPAREN ) {
                         /* Err: function calls must end with ) */
                         lol_err_register( pParser, pParser->pCur, "function calls must end with ')'" );
+                        return LOL_NULL;
                     }
 
                     pChild = pNode;
@@ -180,7 +184,8 @@ static TreeNode *lol_expr_postfix(LoLParser *pParser, Tree *pLoLAst) {
                     if ( !lol_parser_expr(pParser, pLoLAst, pNode) )
                         return LOL_NULL;
                     if ( pParser->pCur->type != TOK_RPAREN ) {
-                        lol_err_register( pParser, pParser->pCur, "expected ')' to close parenthesized factor" );                        
+                        lol_err_register( pParser, pParser->pCur, "expected ')' to close parenthesized factor" );   
+                        return LOL_NULL;                     
                     }
                     pChild = pNode;
                     PARSER_NEXT( pParser );
@@ -196,7 +201,8 @@ static TreeNode *lol_expr_postfix(LoLParser *pParser, Tree *pLoLAst) {
                 if ( !lol_parser_expr(pParser, pLoLAst, pNode) )
                     return LOL_NULL;
                 if ( pParser->pCur->type != TOK_RBRACKET ) {
-                    lol_err_register( pParser, pParser->pCur, "expected ']' to close index" );                    
+                    lol_err_register( pParser, pParser->pCur, "expected ']' to close index" ); 
+                    return LOL_NULL;                   
                 }
                 pChild = pNode;
                 PARSER_NEXT( pParser );
@@ -208,6 +214,7 @@ static TreeNode *lol_expr_postfix(LoLParser *pParser, Tree *pLoLAst) {
                 if ( pParser->pCur->type != TOK_IDENT ) {
                     /* Err: WTF!? */
                     lol_err_register( pParser, pParser->pCur, "member identifier expected!" );
+                    return LOL_NULL;
                 }
 
                 /* Member Object */
@@ -226,6 +233,7 @@ static TreeNode *lol_expr_postfix(LoLParser *pParser, Tree *pLoLAst) {
                 pLoLNode = *(LoLNode **) pChild->data;
                 if ( pLoLNode->kind != N_IDENT && pLoLNode->kind != N_MEMBER && pLoLNode->kind != N_INDEX ) {        
                     lol_err_register( pParser, pParser->pCur, "++/-- requires something assignable!" );
+                    return LOL_NULL;
                 }
 
                 pLoLNode = lol_parser_newnode( pParser->pCur, N_UNOP, (pParser->pCur->type == TOK_INC) ? OP_POST_INC : OP_POST_DEC ); 

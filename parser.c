@@ -47,7 +47,7 @@ static LoLVoid lol_parser_printnode(LoLPtr ppNode) {
             printf("Ternary Condition");
             break;
         case N_NEED:
-            printf( "Need <%s>", (LoLStr) pLoLNode->value );
+            printf( "Need" );
             break;
         case N_FUNC_DEF:
             printf( "FuncDef" );
@@ -180,6 +180,7 @@ static TreeNode *lol_parser_loopctrl(LoLParser *pParser, Tree *pLoLAst, TreeNode
 
     if ( pParser->pCur->type != TOK_RBRACE ) {
         lol_err_register( pParser, pParser->pPrev, "control statements should ends the block" );
+        return LOL_NULL;
     }
 
     return tree_insert( pLoLAst, pAstNode, &pLoLNode );
@@ -212,6 +213,7 @@ static TreeNode *lol_parser_if(LoLParser *pParser, Tree *pLoLAst, TreeNode *pAst
         else {
             /* ?? */
             lol_err_register( pParser, pParser->pCur, "branch expected!" );
+            return LOL_NULL;
         }
     }
 

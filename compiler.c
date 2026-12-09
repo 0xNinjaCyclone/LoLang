@@ -1,0 +1,1541 @@
+/*
+    Author  => Abdallah Mohamed ( @0xNinjaCyclone )
+    Email   => elsharifabdallah53@gmail.com
+    Date    => November 22, 2026 - 09:41PM
+*/
+
+#include "lolang.h"
+
+static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeNode *pAstNode);
+
+static LoLVoid lol_compiler_raise(LoLCompiler *pCompiler, TreeNode *pNode, LoLStr szErr) {
+    LoLCompilerErr err;
+
+    pCompiler->bHasErr = LOL_TRUE;
+    err.pNode = pNode;
+    err.szErr = szErr;
+    
+    LOL_COMPILER_LIST_PUSH( pCompiler->pErrs, err );
+}
+
+static LoLOpcode lol_compiler_binary_opcode(LoLOpKind op_kind) {
+    switch ( op_kind ) {
+    case OP_ADD:
+        return LOL_OP_ADD;
+    case OP_SUB: 
+        return LOL_OP_SUB;
+    case OP_MUL:
+        return LOL_OP_MUL;
+    case OP_DIV:
+        return LOL_OP_DIV;
+    case OP_MOD:
+        return LOL_OP_MOD;
+    case OP_POW:
+        return LOL_OP_POW;
+    case OP_EQ:
+        return LOL_OP_EQ;
+    case OP_NE:
+        return LOL_OP_NE;
+    case OP_LT:
+        return LOL_OP_LT;
+    case OP_LE:
+        return LOL_OP_LE;
+    case OP_GT:
+        return LOL_OP_GT;
+    case OP_GE:
+        return LOL_OP_GE;
+    case OP_AND:
+        return LOL_OP_AND;
+    case OP_OR:
+        return LOL_OP_OR;
+    case OP_BIT_AND:
+        return LOL_OP_BIT_AND;
+    case OP_BIT_OR:
+        return LOL_OP_BIT_OR;
+    case OP_BIT_XOR:
+        return LOL_OP_BIT_XOR;
+    case OP_BIT_SHL:
+        return LOL_OP_SHL;
+    case OP_BIT_SHR:
+        return LOL_OP_SHR;
+    case OP_IN:
+        return LOL_OP_IN;
+    default:
+        return LOL_OP_HALT;
+    }
+}
+
+static LoLDWord lol_compiler_str_intern(LoLCompiler *pCompiler, LoLStr szStr) {
+    LoLStr szStr2;
+    LoLDWord dwOff = LOL_ZERO;
+
+    if ( szStr2 = (LoLStr) llist_getitem(pCompiler->pStrings) ) 
+        do {
+            szStr2 = *(LoLStr *) szStr2;
+            if ( strlen(szStr) == strlen(szStr2) && strcmp(szStr, szStr2) == LOL_ZERO )
+                return dwOff;
+
+            if ( strlen(szStr2) + 1 > UINT32_MAX - dwOff ) /* Int overflow! */
+                return LOL_OBJECT_NO_INDEX;
+
+            dwOff += strlen( szStr2 ) + 1;
+        } while ( szStr2 = (LoLStr) llist_next(pCompiler->pStrings) );
+
+    szStr = lol_strdup( szStr, strlen(szStr) );
+    if ( !szStr || !LOL_COMPILER_LIST_PUSH(pCompiler->pStrings, szStr) )
+        return LOL_OBJECT_NO_INDEX;
+
+    return dwOff;
+}
+
+static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwModuleIdx) {
+    LoLObjSym *pSym;
+    LoLStr szName;
+    LoLQWord qwLen;
+    LoLDWord dwOff;
+
+    qwLen = strlen( szSymName );
+    
+    if ( pSym = (LoLObjSym *) llist_getitem(pCompiler->pSymbols) )
+        do {
+            dwOff = LOL_ZERO;
+
+            if ( pSym->wKind == (LoLWord) type && pSym->dwModuleIdx == dwModuleIdx )
+                if ( szName = (LoLStr) llist_getitem(pCompiler->pStrings) )
+                    do {
+                        szName = *(LoLStr *) szName;
+                        if ( pSym->dwNameOff == dwOff && qwLen == strlen(szName) && strcmp(szName, szSymName) == LOL_ZERO )
+                            return pSym->dwIdx;
+                        dwOff += strlen( szName ) + 1;
+                    } while ( szName = (LoLStr) llist_next(pCompiler->pStrings) );
+        } while ( pSym = (LoLObjSym *) llist_next(pCompiler->pSymbols) );
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_symbol_add(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwDefIdx, LoLDWord dwModuleIdx, LoLWord wVisibility, LoLDWord dwFlags) {
+    LoLObjSym symbol = { LOL_ZERO };
+    
+    symbol.dwIdx = llist_size( pCompiler->pSymbols );
+    symbol.dwNameOff = lol_compiler_str_intern( pCompiler, szSymName );
+    symbol.wKind = (LoLWord) type;
+    symbol.wVisibility = wVisibility;
+    symbol.dwFlags = dwFlags;
+    symbol.dwDefIdx = dwDefIdx;
+    symbol.dwModuleIdx = dwModuleIdx;
+
+    if ( symbol.dwNameOff == LOL_OBJECT_NO_INDEX || !LOL_COMPILER_LIST_PUSH(pCompiler->pSymbols, symbol) )
+        return LOL_OBJECT_NO_INDEX;
+
+    return symbol.dwIdx;
+}
+
+static LoLDWord lol_compiler_local_find(LoLCompileContext *pCtx, LoLStr szStr) {
+    LoLocal *pLocal;
+    LoLQWord qwLen = strlen( szStr );
+
+    if ( pLocal = (LoLocal *) llist_getitem(pCtx->pLocals) )
+        do {
+            if ( qwLen == strlen(pLocal->szName) && strcmp(szStr, pLocal->szName) == LOL_ZERO )
+                return pLocal->dwSlot;
+        } while ( pLocal = (LoLocal *) llist_next(pCtx->pLocals) );
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_local_add(LoLCompileContext *pCtx, LoLStr szStr, LoLSymbolType type) {
+    LoLocal local;
+    LoLDWord dwIdx;
+
+    if ( (dwIdx = lol_compiler_local_find(pCtx, szStr)) != LOL_OBJECT_NO_INDEX )
+        return dwIdx;
+
+    local.dwSlot = pCtx->dwNextLocal++;
+    if ( !(local.szName = lol_strdup(szStr, strlen(szStr))) )
+        return LOL_OBJECT_NO_INDEX;
+
+    if ( !LOL_COMPILER_LIST_PUSH(pCtx->pLocals, local) ) {
+        free( local.szName );
+        return LOL_OBJECT_NO_INDEX;
+    }
+
+    return ( dwIdx = lol_compiler_symbol_add(pCtx->pCompiler, local.szName, type, pCtx->dwFunctionIdx, LOL_ZERO, LOL_ZERO, local.dwSlot) ) == LOL_OBJECT_NO_INDEX ? \
+        dwIdx : local.dwSlot;
+}
+
+static LoLDWord lol_compiler_global_find(LoLCompiler *pCompiler, LoLStr szStr) {
+    LoLObjGlob *pGlob;
+    LoLStr szName;
+    LoLQWord qwLen;
+    LoLDWord dwOff;
+
+    qwLen = strlen( szStr );
+
+    if ( pGlob = (LoLObjGlob *) llist_getitem(pCompiler->pGlobals) )
+        do {
+            dwOff = LOL_ZERO;
+
+            if ( szName = (LoLStr) llist_getitem(pCompiler->pStrings) )
+                do {
+                    szName = *(LoLStr *) szName;
+                    if ( pGlob->dwNameOff == dwOff && qwLen == strlen(szName) && strcmp(szStr, szName) == 0 )
+                        return pGlob->dwIdx;
+
+                    dwOff += strlen( szName ) + 1;
+                } while ( szName = (LoLStr) llist_next(pCompiler->pStrings) );
+        } while ( pGlob = (LoLObjGlob *) llist_next(pCompiler->pGlobals) );
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_global_add(LoLCompiler *pCompiler, LoLStr szStr) {
+    LoLObjGlob glob;
+    LoLDWord dwIdx;
+
+    if ( (dwIdx = lol_compiler_global_find(pCompiler, szStr)) != LOL_OBJECT_NO_INDEX )
+        return dwIdx;
+
+    
+    glob.dwTypeIdx = LOL_ZERO;
+    glob.dwInitializerIdx = LOL_ZERO;
+    glob.dwIdx = (LoLDWord) llist_size( pCompiler->pGlobals );
+    glob.dwNameOff = lol_compiler_str_intern( pCompiler, szStr );
+
+    if ( glob.dwNameOff == LOL_OBJECT_NO_INDEX || !LOL_COMPILER_LIST_PUSH(pCompiler->pGlobals, glob) )
+        return LOL_OBJECT_NO_INDEX;
+
+    return ( dwIdx = lol_compiler_symbol_add(pCompiler, szStr, LOL_SYMBOL_GLOBAL, glob.dwIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ? \
+        dwIdx : glob.dwIdx;
+}
+
+static LoLDWord lol_compiler_constant_find(LoLCompiler *pCompiler, LoLConstantType type, LoLBytes pPayload, LoLDWord dwLen) {
+    LoLObjConstant *pCons;
+
+    if ( dwLen && !pPayload )
+        return LOL_OBJECT_NO_INDEX;
+
+    for ( LoLDWord dwIdx = LOL_ZERO; dwIdx < llist_size(pCompiler->pConstants); dwIdx++ ) {
+        if ( pCons = *(LoLObjConstant **) llist_getitemAt(pCompiler->pConstants, dwIdx) )
+            if (
+                pCons->dwType == (LoLDWord) type &&
+                pCons->dwLen == dwLen &&
+                (
+                    (dwLen == LOL_ZERO && !pPayload) ||
+                    memcmp( (LoLPtr) pCons->payload, (LoLPtr) pPayload, dwLen ) == 0
+                )
+            )
+                return dwIdx;
+    }
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_constant_add(LoLCompiler *pCompiler, LoLConstantType type, LoLBytes pPayload, LoLDWord dwLen) {
+    LoLObjConstant *pConst;
+    LoLDWord dwIdx;
+
+    if ( dwLen && !pPayload )
+        return LOL_OBJECT_NO_INDEX;
+
+    if ( (dwIdx = lol_compiler_constant_find(pCompiler, type, pPayload, dwLen)) == LOL_OBJECT_NO_INDEX ) {
+        if ( !(pConst = (LoLObjConstant *) malloc(sizeof(LoLObjConstant) + dwLen)) )
+            return LOL_OBJECT_NO_INDEX;
+
+        pConst->dwType = (LoLDWord) type;
+        pConst->dwLen = dwLen;
+        memcpy( pConst->payload, pPayload, pConst->dwLen );
+        dwIdx = llist_size( pCompiler->pConstants );
+        if ( !LOL_COMPILER_LIST_PUSH(pCompiler->pConstants, pConst) ) {
+            free( pConst );
+            return LOL_OBJECT_NO_INDEX;
+        }
+    }
+
+    return dwIdx;
+}
+
+static LoLDWord lol_compiler_constant_lit(LoLCompiler *pCompiler, TreeNode *pAstNode) {
+    LoLNode *pNode;
+    TreeNode *pChild;
+    LoLPtr pPtr;
+    LoLDWord dwCount;
+    LoLDWord dwIdx = LOL_OBJECT_NO_INDEX;
+
+    if ( pNode = LOL_COMPILER_NODE_GET(pAstNode) )
+        switch ( pNode->kind ) {
+
+        case N_LIT_NOTHING:
+            return lol_compiler_constant_add( pCompiler, LOL_CONST_NOTHING, NULL, LOL_ZERO );
+
+        case N_LIT_BOOL:
+            return lol_compiler_constant_add( pCompiler, LOL_CONST_BOOL, (LoLBytes) pNode->value, sizeof(LoLBool) );
+            
+        case N_LIT_INT:
+            return lol_compiler_constant_add( pCompiler, LOL_CONST_INT, (LoLBytes) pNode->value, sizeof(LoLQWord) );
+            
+        case N_LIT_FLOAT:
+            return lol_compiler_constant_add( pCompiler, LOL_CONST_FLOAT, (LoLBytes) pNode->value, sizeof(LoLFloat) );
+            
+        case N_LIT_STRING:
+            return lol_compiler_constant_add( pCompiler, LOL_CONST_STRING, (LoLBytes) pNode->value, strlen((LoLStr) pNode->value) + 1 );
+            
+        case N_LIT_LIST:
+            dwCount = LOL_COMPILER_NODE_CHILD_COUNT( pAstNode );
+            pPtr = malloc( sizeof(LoLObjList) + dwCount * sizeof(LoLDWord) );
+            if ( !pPtr )
+                break;
+
+            ( (LoLObjList *) pPtr )->dwCount = dwCount;
+            
+
+            for ( unsigned i = LOL_ZERO; i < dwCount; i++ ) {
+                pChild = LOL_COMPILER_NODE_CHILD_AT( pAstNode, i );
+                
+                /* Shove this f*cking item into the list */
+                if ( (*((LoLDWord *) pPtr + i + 1) = lol_compiler_constant_lit(pCompiler, pChild)) == LOL_OBJECT_NO_INDEX ) {
+                    free( pPtr );
+                    goto CONST_LIT_EXIT;
+                }
+            }
+
+            dwIdx = lol_compiler_constant_add( pCompiler, LOL_CONST_LIST, (LoLBytes) pPtr, sizeof(LoLObjList) + dwCount * sizeof(LoLDWord) );
+            free( pPtr );
+            break;
+
+        case N_LIT_MAP:
+            dwCount = LOL_COMPILER_NODE_CHILD_COUNT( pAstNode );
+            pPtr = malloc( sizeof(LoLObjMap) + dwCount * sizeof(LoLObjMapPair) );
+            if ( !pPtr )
+                break;
+
+            ( (LoLObjMap *) pPtr )->dwCount = dwCount;
+
+            for ( unsigned i = LOL_ZERO; i < dwCount; i++ ) {
+                pChild = LOL_COMPILER_NODE_CHILD_AT( pAstNode, i );
+
+                /* Skip the f*cking count field and land on the key/value slots */
+                /* A dirty hack, but saves us from declaring a whole bunch of variables and pointers (ugh, f*ck laziness). */
+                if ( (*((LoLDWord *) pPtr + (i * 2) + 1) = lol_compiler_constant_lit(pCompiler, LOL_COMPILER_NODE_CHILD_AT(pChild, 0))) == LOL_OBJECT_NO_INDEX ) {
+                    free( pPtr );
+                    goto CONST_LIT_EXIT;
+                }
+
+                if ( (*((LoLDWord *) pPtr + (i * 2) + 2) = lol_compiler_constant_lit(pCompiler, LOL_COMPILER_NODE_CHILD_AT(pChild, 1))) == LOL_OBJECT_NO_INDEX ) {
+                    free( pPtr );
+                    goto CONST_LIT_EXIT;
+                }
+            }
+
+            dwIdx = lol_compiler_constant_add( pCompiler, LOL_CONST_MAP, (LoLBytes) pPtr, sizeof(LoLObjMap) + dwCount * sizeof(LoLObjMapPair) );
+            free( pPtr );
+        }
+
+CONST_LIT_EXIT:
+    return dwIdx;
+}
+
+static LoLBool lol_compiler_variable_check(LoLCompileContext *pCtx, LoLStr szName) {
+    return ( lol_compiler_local_find( pCtx, szName ) != LOL_OBJECT_NO_INDEX || 
+        lol_compiler_global_find( pCtx->pCompiler, szName ) != LOL_OBJECT_NO_INDEX ) ;
+}
+
+static LoLDWord lol_compiler_module_find(LoLCompiler *pCompiler, LoLStr szModule) {
+    LoLObjModule *pModule;
+    LoLStr szStr;
+    LoLDWord dwOff;
+
+    if ( pModule = (LoLObjModule *) llist_getitem(pCompiler->pModules) )
+        do {
+            dwOff = LOL_ZERO;
+
+            if ( szStr = (LoLStr) llist_getitem(pCompiler->pStrings) )
+                do {
+                    szStr = *(LoLStr *) szStr;
+                    if ( dwOff == pModule->dwNameOff && strlen(szStr) == strlen(szModule) && strcmp(szStr, szModule) == LOL_ZERO )
+                        return pModule->dwIdx;
+                    dwOff += strlen( szStr ) + 1;
+                } while ( szStr = (LoLStr) llist_next(pCompiler->pStrings) );
+
+        } while ( pModule = (LoLObjModule *) llist_next(pCompiler->pModules) );
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_module_add(LoLCompiler *pCompiler, LoLStr szModule) {
+    LoLObjModule module = { LOL_ZERO };
+    LoLObjImport import = { LOL_ZERO };
+    LoLDWord dwIdx;
+
+    if ( !szModule ) 
+        return LOL_OBJECT_NO_INDEX;
+
+    if ( (dwIdx = lol_compiler_module_find(pCompiler, szModule)) != LOL_OBJECT_NO_INDEX )
+        return dwIdx;
+
+    module.dwNameOff = lol_compiler_str_intern( pCompiler, szModule );
+    module.dwIdx = (LoLDWord) llist_size( pCompiler->pModules );
+    module.dwFlags = LOL_ZERO;
+
+    if (
+        module.dwNameOff == LOL_OBJECT_NO_INDEX ||
+        !LOL_COMPILER_LIST_PUSH(pCompiler->pModules, module)
+    )
+        return LOL_OBJECT_NO_INDEX;
+
+    dwIdx = lol_compiler_symbol_add( pCompiler, szModule, LOL_SYMBOL_MODULE, module.dwIdx, module.dwIdx, LOL_ZERO, LOL_ZERO );
+
+    /* We've to check if it's the main module (main module isn't an import) */
+    if ( dwIdx != LOL_OBJECT_NO_INDEX && module.dwIdx ) {
+        import.dwSymIdx = dwIdx;
+        import.dwNameOff = module.dwNameOff;
+        import.dwType = LOL_SYMBOL_MODULE;
+        import.dwFlags = module.dwIdx;
+        if ( LOL_COMPILER_LIST_PUSH(pCompiler->pImports, import) ) {
+            /* Failed to push an imported module!! */
+        }
+    }
+
+    return module.dwIdx;
+}
+
+static LoLDWord lol_compiler_import_find(LoLCompiler *pCompiler, LoLDWord dwSymIdx) {
+    LoLObjImport *pImport;
+    LoLDWord dwIdx = LOL_ZERO;
+
+    if ( pImport = llist_getitem(pCompiler->pImports) )
+        do {
+            if ( pImport->dwSymIdx == dwSymIdx )
+                return dwIdx;
+
+            dwIdx++;
+        } while ( pImport = (LoLObjImport *) llist_next(pCompiler->pImports) );
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_import_add(LoLCompiler *pCompiler, LoLStr szName, LoLSymbolType type, LoLDWord dwModuleIdx) {
+    LoLObjImport import;
+    LoLDWord dwIdxA, dwIdxB;
+
+    if ( (dwIdxA = lol_compiler_symbol_find(pCompiler, szName, type, dwModuleIdx)) != LOL_OBJECT_NO_INDEX ) {
+        if ( (dwIdxB = lol_compiler_import_find(pCompiler, dwIdxA)) != LOL_OBJECT_NO_INDEX )
+            return dwIdxB;
+    }
+
+    else if ( (dwIdxA = lol_compiler_symbol_add(pCompiler, szName, type, LOL_OBJECT_NO_INDEX, dwModuleIdx, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+        return dwIdxA;
+    
+
+    import.dwSymIdx = dwIdxA;
+    import.dwNameOff = lol_compiler_str_intern( pCompiler, szName );
+    import.dwType = type;
+    import.dwFlags = dwModuleIdx;
+    
+    return import.dwNameOff != LOL_OBJECT_NO_INDEX && LOL_COMPILER_LIST_PUSH( pCompiler->pImports, import ) ? 
+        (LoLDWord) llist_size( pCompiler->pImports ) - 1 : LOL_OBJECT_NO_INDEX;
+}
+
+static LoLVoid lol_compiler_context_done(LoLCompileContext *pCtx) {
+
+    if ( pCtx->pLocals ) {
+        for ( LoLocal *p = llist_getitem(pCtx->pLocals); p; p = llist_next(pCtx->pLocals) )
+            free( p->szName );
+        llist_cleanup( &pCtx->pLocals );
+    }
+
+    if ( pCtx->pLoops ) {
+        for ( LoLoop *p; p = (LoLoop *) lstack_getitem(pCtx->pLoops); lstack_pop(pCtx->pLoops) )
+            if ( p->pBreaks )
+                llist_cleanup( &p->pBreaks );
+        lstack_cleanup( &pCtx->pLoops );
+    }
+
+    memset( pCtx, LOL_ZERO, sizeof(LoLCompileContext) );
+}
+
+static LoLCompileStatus lol_compiler_emit(LoLCompileContext *pCtx, LoLOpcode c, LoLDWord dwOpA, LoLDWord dwOpB) {
+    LoLObjInst i;
+    i.code = c;
+    i.dwOperandA = dwOpA;
+    i.dwOperandB = dwOpB;
+
+    return (LoLBool) LOL_COMPILER_LIST_PUSH( pCtx->pCode, i ) ? LoLCompileSuccess : LoLCompileCodeGenerationError;
+}
+
+static LoLCompileStatus lol_compiler_identifier_load(LoLCompileContext *pCtx, LoLStr szName) {
+    LoLDWord dwIdx;
+
+    if ( (dwIdx = lol_compiler_local_find(pCtx, szName)) != LOL_OBJECT_NO_INDEX )
+        return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_LOCAL );
+
+    if ( (dwIdx = lol_compiler_global_add(pCtx->pCompiler, szName)) != LOL_OBJECT_NO_INDEX )
+        return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_GLOBAL );
+
+    return LoLCompileCodeGenerationError;
+}
+
+static LoLCompileStatus lol_compiler_identifier_store(LoLCompileContext *pCtx, LoLStr szName) {
+    LoLDWord dwIdx;
+
+    if ( pCtx->bMain ) 
+        return ( dwIdx = lol_compiler_global_add(pCtx->pCompiler, szName) ) != LOL_OBJECT_NO_INDEX  \
+            ? lol_compiler_emit( pCtx, LOL_OP_STORE, dwIdx, LOL_OPERAND_GLOBAL ) : LoLCompileCodeGenerationError;
+
+    return ( dwIdx = lol_compiler_local_add(pCtx, szName, LOL_SYMBOL_LOCAL) ) != LOL_OBJECT_NO_INDEX  \
+        ? lol_compiler_emit( pCtx, LOL_OP_STORE, dwIdx, LOL_OPERAND_LOCAL ) : LoLCompileCodeGenerationError;
+
+}
+
+static LoLCompileStatus lol_compiler_if_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    LoLDWord dwEscapeJump;
+    LoLDWord dwSkipElseJump;
+    LoLDWord dwEscapeDest;
+    LoLDWord dwCount;
+    LoLCompileStatus s;
+
+    dwCount = LOL_COMPILER_NODE_CHILD_COUNT( pAstNode );
+
+    if ( dwCount < 2 )
+        return LoLCompileParsingError;
+
+    /* Condition */
+    if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0))) != LoLCompileSuccess )
+        return s;
+
+    dwEscapeJump = (LoLDWord) llist_size( pCtx->pCode );
+    if ( (s = lol_compiler_emit(pCtx, LOL_OP_JUMP_IF_NOT, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess )
+        return s;
+
+    /* If Block */
+    if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1))) != LoLCompileSuccess )
+        return s;
+
+    dwEscapeDest = llist_size( pCtx->pCode );
+
+    /* Have Else? */
+    if ( dwCount > 2 ) {
+        /* We are now at the end of the `if` block; 
+            since the condition is already met, we must skip the `else` block. */
+        dwSkipElseJump = (LoLDWord) llist_size( pCtx->pCode );
+        if ( (s = lol_compiler_emit(pCtx, LOL_OP_JUMP, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess )
+            return s;
+
+        /* Sets the IF escape destination to the ELSE block */
+        dwEscapeDest = llist_size( pCtx->pCode );
+
+        /* Else Block */
+        if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 2))) != LoLCompileSuccess )
+            return s;  
+
+        LOL_COMPILER_JUMP_PATCH( pCtx, dwSkipElseJump, llist_size(pCtx->pCode), dwOperandA );
+    }
+
+    LOL_COMPILER_JUMP_PATCH( pCtx, dwEscapeJump, dwEscapeDest, dwOperandA );
+    return LoLCompileSuccess;
+}
+
+static LoLBool lol_compiler_loop_push(LoLCompileContext *pCtx, LoLDWord dwStartIdx) {
+    LoLoop loop;
+    loop.dwStartOff = LOL_COMPILER_CODE_OFFSET( dwStartIdx );
+    if ( !(loop.pBreaks = llist_init()) )
+        return LOL_FALSE;
+    
+    if ( !lstack_push(pCtx->pLoops, (LoLPtr) &loop, sizeof(LoLoop), malloc, free, LOL_NULL) ) {
+        llist_cleanup( &loop.pBreaks );
+        return LOL_FALSE;
+    }
+
+    return LOL_TRUE;
+}
+
+static LoLBool lol_compiler_loop_pop(LoLCompileContext *pCtx, LoLDWord dwEnd) {
+    LoLoop *pLoop;
+    
+    if ( pLoop = lstack_getitem(pCtx->pLoops) ) {
+        for (
+            LoLDWord *pdwEscapeJump = (LoLDWord *) llist_getitem( pLoop->pBreaks ); 
+            pdwEscapeJump; 
+            pdwEscapeJump = (LoLDWord *) llist_next( pLoop->pBreaks )
+        )
+            LOL_COMPILER_JUMP_PATCH( pCtx, *pdwEscapeJump, dwEnd, dwOperandA );
+
+        llist_cleanup( &pLoop->pBreaks );
+        if ( lstack_pop(pCtx->pLoops) )
+            return LOL_TRUE;
+    }
+
+    return LOL_FALSE;
+}
+
+static LoLCompileStatus lol_compiler_for_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pVar;
+    TreeNode *pIterable;
+    TreeNode *pBody;
+    LoLNode *pLoLNode;
+    LoLDWord dwNameSlot;
+    LoLDWord dwStart;
+    LoLDWord dwEnd;
+    LoLCompileStatus s;
+
+    if (!(
+        LOL_COMPILER_NODE_CHILD_COUNT(pAstNode) == 3 &&
+        ( pVar = LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0) ) &&
+        ( pIterable = LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1) ) &&
+        ( pBody = LOL_COMPILER_NODE_CHILD_AT(pAstNode, 2) ) &&
+        ( pLoLNode = LOL_COMPILER_NODE_GET(pVar) ) &&
+        pLoLNode->kind == N_IDENT
+    ))
+        return LoLCompileParsingError;
+
+    if ( (dwNameSlot = lol_compiler_local_add(pCtx, (LoLStr) pLoLNode->value, LOL_SYMBOL_LOCAL)) == LOL_OBJECT_NO_INDEX )
+        return LoLCompileInternalError;
+
+    if (
+        ( s = lol_compiler_node_compile(pCtx, pIterable) ) != LoLCompileSuccess ||
+        ( s = lol_compiler_emit(pCtx, LOL_OP_ITER_INIT, LOL_ZERO, LOL_ZERO) ) != LoLCompileSuccess
+    )
+        return s;
+
+    dwStart = (LoLDWord) llist_size( pCtx->pCode );
+    if ( (s = lol_compiler_emit(pCtx, LOL_OP_ITER_NEXT, dwNameSlot, LOL_ZERO)) != LoLCompileSuccess )
+        return s;
+
+    s = LoLCompileInternalError;
+    if (
+        !lol_compiler_loop_push( pCtx, dwStart ) ||
+        ( s = lol_compiler_node_compile(pCtx, pBody) ) != LoLCompileSuccess ||
+        ( s = lol_compiler_emit(pCtx, LOL_OP_JUMP, LOL_COMPILER_CODE_OFFSET(dwStart), LOL_ZERO) ) != LoLCompileSuccess
+    )
+        return s;
+
+    dwEnd = (LoLDWord) llist_size( pCtx->pCode );
+
+    /* Patch LOL_OP_ITER_NEXT */
+    LOL_COMPILER_JUMP_PATCH( pCtx, dwStart, dwEnd, dwOperandB );
+    
+    if ( !lol_compiler_loop_pop(pCtx, dwEnd) )
+        return LoLCompileInternalError;
+
+    return lol_compiler_emit( pCtx, LOL_OP_ITER_EXIT, LOL_ZERO, LOL_ZERO );
+}
+
+static LoLCompileStatus lol_compiler_while_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    LoLDWord dwLoopStart;
+    LoLDWord dwEscapeJump;
+    LoLCompileStatus s;
+
+    dwLoopStart = (LoLDWord) llist_size( pCtx->pCode );
+
+    if ( LOL_COMPILER_NODE_CHILD_COUNT(pAstNode) < 2 )
+        return LoLCompileParsingError;
+
+    /* Condition */
+    if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0))) != LoLCompileSuccess )
+        return s;
+
+    dwEscapeJump = (LoLDWord) llist_size( pCtx->pCode );
+    if ( (s = lol_compiler_emit(pCtx, LOL_OP_JUMP_IF_NOT, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess )
+        return s;
+
+    s = LoLCompileInternalError;
+
+    if (
+        !lol_compiler_loop_push( pCtx, dwLoopStart ) ||
+        (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1))) != LoLCompileSuccess ||
+        /* Repeat again until the condition is no longer met. */
+        (s = lol_compiler_emit(pCtx, LOL_OP_JUMP, LOL_COMPILER_CODE_OFFSET(dwLoopStart), LOL_ZERO)) != LoLCompileSuccess
+    )
+        return s;
+
+    LOL_COMPILER_JUMP_PATCH( pCtx, dwEscapeJump, (LoLDWord) llist_size(pCtx->pCode), dwOperandA );
+    return lol_compiler_loop_pop( pCtx, (LoLDWord) llist_size(pCtx->pCode) ) ? LoLCompileSuccess : LoLCompileCodeGenerationError;
+}
+
+static LoLDWord lol_compiler_function_find(LoLCompiler *pCompiler, LoLStr szName, LoLDWord dwModuleIdx) {
+    LoLObjFunc *pFunc;
+    LoLObjSym *pSym;
+    LoLStr szStr;
+    LoLQWord qwLen;
+    LoLDWord dwOff;
+    LoLDWord dwIdx;
+
+    dwIdx = LOL_ZERO;
+    qwLen = strlen( szName );
+
+    if ( pFunc = (LoLObjFunc *) llist_getitem(pCompiler->pFunctions) )
+        do {
+            dwOff = LOL_ZERO;
+            if ( (pSym = llist_getitemAt(pCompiler->pSymbols, pFunc->dwSymIdx)) && pSym->dwModuleIdx == dwModuleIdx )
+                if ( szStr = (LoLStr) llist_getitem(pCompiler->pStrings) )
+                    do {
+                        szStr = *(LoLStr *) szStr;
+                        if ( dwOff == pSym->dwNameOff && qwLen == strlen(szStr) && strcmp(szName, szStr) == 0 )
+                            return dwIdx;
+
+                        dwOff += (LoLDWord) strlen( szStr ) + 1;
+                    } while ( szStr = (LoLStr) llist_next(pCompiler->pStrings) );
+                
+            dwIdx++;
+        } while (pFunc = (LoLObjFunc *) llist_next(pCompiler->pFunctions) );
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_function_add(LoLCompiler *pCompiler, LoLStr szName, LoLDWord dwModuleIdx) {
+    LoLObjFunc func;
+    LoLDWord dwIdx;
+
+    if ( (dwIdx = lol_compiler_function_find(pCompiler, szName, dwModuleIdx)) != LOL_OBJECT_NO_INDEX )
+        return dwIdx;
+
+    if ( (dwIdx = lol_compiler_symbol_add(pCompiler, szName, LOL_SYMBOL_FUNCTION, llist_size(pCompiler->pFunctions), dwModuleIdx, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+        return dwIdx;
+
+    memset( &func, LOL_ZERO, sizeof(func) );
+    func.dwSymIdx = dwIdx;
+    func.dwNameOff = lol_compiler_str_intern( pCompiler, szName );
+    func.dwCodeOff = LOL_COMPILER_CODE_OFFSET( llist_size(pCompiler->pCode) );
+
+    if ( func.dwNameOff == LOL_OBJECT_NO_INDEX || !LOL_COMPILER_LIST_PUSH(pCompiler->pFunctions, func) )
+        return LOL_OBJECT_NO_INDEX;
+
+    return (LoLDWord) ( llist_size(pCompiler->pFunctions) - 1 );
+}
+
+static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pChild;
+    TreeNode *pBody;
+    LoLNode *pLoLNode;
+    LoLObjFunc *pFunc;
+    LoLDWord dwIdx;
+    LoLDWord dwArity;
+    LoLCompileContext ctx;
+
+    if (
+        !( pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) ) ||
+        !( pLoLNode = LOL_COMPILER_NODE_GET(pChild) ) ||
+        ( dwIdx = lol_compiler_function_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ||
+        !( pFunc = llist_getitemAt(pCtx->pCompiler->pFunctions, dwIdx) )
+    )
+        return LoLCompileInternalError;
+
+    if ( pFunc->dwFlags & LOL_FUNC_FLAG_DEFINED ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "duplicate function definition" );
+        return LoLCompileCodeGenerationError;
+    }
+
+    memset( &ctx, LOL_ZERO, sizeof(ctx) );
+    ctx.pCompiler = pCtx->pCompiler;
+    ctx.pCode = pCtx->pCompiler->pCode;
+    ctx.pLocals = llist_init();
+    ctx.pLoops = lstack_init();
+    ctx.dwFunctionIdx = dwIdx;
+    if (!ctx.pLocals || !ctx.pLoops)
+        goto FUNC_FAIL;
+
+    dwIdx = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
+    dwArity = LOL_ZERO;
+    pBody = LOL_NULL;
+
+    for ( unsigned idx = 1; idx < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); idx++ ) {
+        if (
+            !(pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, idx)) ||
+            !(pLoLNode = LOL_COMPILER_NODE_GET(pChild))
+        )
+            continue;
+
+        if ( pLoLNode->kind == N_IDENT ) {
+            if ( lol_compiler_local_add(&ctx, (LoLStr) pLoLNode->value, LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+                goto FUNC_FAIL;
+            
+            dwArity++;
+        }
+
+        else if ( pLoLNode->kind == N_BLOCK )
+            pBody = pChild;
+
+        else
+            goto FUNC_FAIL;
+    }
+
+    if ( dwArity > UINT16_MAX ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "Function parameter count exceeds the object format limit" );
+        goto FUNC_FAIL;
+    }
+
+    if ( !pBody ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "Function has no body!" );
+        goto FUNC_FAIL;
+    }
+
+    pFunc->dwParameterCount = dwArity;
+    pFunc->dwFirstParam = dwIdx;
+    pFunc->wArity = (LoLWord) pFunc->dwParameterCount;
+
+    if ( lol_compiler_node_compile(&ctx, pBody) != LoLCompileSuccess )
+        goto FUNC_FAIL;
+
+    /* Implicitly emit a return instruction if the function doesn't explicitly end with one. (Sorry for this shitty code) */
+    if (
+        (
+            !llist_size( ctx.pCode ) || 
+            LOL_COMPILER_INST_AT( (&ctx), llist_size(ctx.pCode) - 1 )->code != LOL_OP_RETURN
+        ) &&
+            (
+                ( dwIdx = lol_compiler_constant_add(ctx.pCompiler, LOL_CONST_NOTHING, LOL_NULL, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ||
+                lol_compiler_emit( &ctx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_CONSTANT ) != LoLCompileSuccess ||
+                lol_compiler_emit( &ctx, LOL_OP_RETURN, LOL_ZERO, LOL_ZERO ) != LoLCompileSuccess
+            )
+    )
+        goto FUNC_FAIL;
+
+    if ( ctx.dwNextLocal > UINT16_MAX ) {
+        lol_compiler_raise( ctx.pCompiler, pAstNode, "Function local count exceeds the object format limit" );
+        goto FUNC_FAIL;
+    }
+
+    pFunc->dwCodeSize = LOL_COMPILER_CODE_OFFSET( llist_size(ctx.pCode) ) - pFunc->dwCodeOff;
+    pFunc->wLocalCount = (LoLWord) ctx.dwNextLocal;
+    pFunc->dwFlags |= LOL_FUNC_FLAG_DEFINED;
+    lol_compiler_context_done( &ctx );
+    return LoLCompileSuccess;
+
+FUNC_FAIL:
+    lol_compiler_context_done( &ctx );
+    return LoLCompileInternalError;
+}
+
+static LoLCompileStatus lol_compiler_call_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pCallee;
+    TreeNode *pChildA, *pChildB; 
+    LoLNode *pLoLNode;
+    LoLDWord dwArgc;
+    LoLDWord dwIdxA, dwIdxB;
+    LoLCompileStatus s;
+
+    if (
+        !( pCallee = LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) ) ||
+        !( pLoLNode = LOL_COMPILER_NODE_GET(pCallee) )
+    )
+        return LoLCompileParsingError;
+
+    dwArgc = LOL_COMPILER_NODE_CHILD_COUNT( pAstNode ) - 1;
+
+    if ( pLoLNode->kind == N_IDENT ) {
+        /*
+        * We support indirect function calls through variables ( e.g., var = func; var() ).
+        * In the future, we might also support constructs such as lambda expressions.
+        * For now, defer variable handling to the indirect-call logic below.
+        */
+        if ( !lol_compiler_variable_check(pCtx, (LoLStr) pLoLNode->value) ) {
+            if ( (dwIdxA = lol_compiler_function_find(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_ZERO)) != LOL_OBJECT_NO_INDEX ) {
+                
+                LOL_COMPILER_CALL( pCtx, pAstNode, dwArgc, LOL_ZERO, dwIdxA, s );
+                return s;
+            }
+
+            /* TODO: Class Object Instantiation ( e.g., obj = LoLClass() ) */
+        }
+
+    }
+
+    else if ( pLoLNode->kind == N_MEMBER ) {
+        if (
+            !( pChildA = LOL_COMPILER_NODE_CHILD_AT(pCallee, 0) ) ||
+            !( pChildB = LOL_COMPILER_NODE_CHILD_AT(pCallee, 1) )
+        )
+            return LoLCompileParsingError;
+        
+        if (
+            ( pLoLNode = LOL_COMPILER_NODE_GET(pChildA) ) &&
+            pLoLNode->kind == N_IDENT && 
+            LOL_COMPILER_NODE_GET( pChildB )->kind == N_IDENT &&
+            !lol_compiler_variable_check( pCtx, (LoLStr) pLoLNode->value )
+        ) {
+            
+            if (
+                ( dwIdxA = lol_compiler_module_find(pCtx->pCompiler, pLoLNode->value) ) != LOL_OBJECT_NO_INDEX
+            ) {
+                
+                if ( (dwIdxB = lol_compiler_import_add(pCtx->pCompiler, (LoLStr) LOL_COMPILER_NODE_GET(pChildB)->value, LOL_SYMBOL_MODULE, dwIdxA)) == LOL_OBJECT_NO_INDEX )
+                    return LoLCompileInternalError;
+
+                LOL_COMPILER_CALL( pCtx, pAstNode, dwArgc, dwIdxA, dwIdxB, s );
+                return s;
+            }
+
+            /* TODO: Static Methods Calls ( LoLClass.instances_count() ) */
+        }
+    }
+
+    /* Emits Indirect Call */
+    if ( (s = lol_compiler_node_compile(pCtx, pCallee)) != LoLCompileSuccess )
+        return s;
+
+    /* Compile function args */
+    // for ( dwIdxA = 1; dwIdxA < dwArgc; dwIdxA++ )
+    //     if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, dwIdxA))) != LoLCompileSuccess )
+    //         return s;
+
+    // return lol_compiler_emit( pCtx, LOL_OP_CALL, LOL_BYTECODE_INDIRECT_CALL, dwArgc );
+
+    LOL_COMPILER_CALL( pCtx, pAstNode, dwArgc, LOL_BYTECODE_INDIRECT_CALL, dwArgc, s );
+    return s;
+}
+
+static LoLCompileStatus lol_compiler_class_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+
+    lol_compiler_raise( pCtx->pCompiler, pAstNode, "Classes are not currently supported!" );
+    return LoLCompileCodeGenerationError;
+}
+
+static LoLCompileStatus lol_compiler_iface_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    lol_compiler_raise( pCtx->pCompiler, pAstNode, "Interfaces are not currently supported!" );
+    return LoLCompileCodeGenerationError;
+}
+
+static LoLCompileStatus lol_compiler_assign_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pTarget;
+    LoLNode *pLoLNode;
+    LoLStr szName;
+    LoLDWord dwNameOff;
+    LoLOpKind kind;
+    LoLCompileStatus s;
+
+    if (
+        !(
+            pAstNode &&
+            (pTarget = LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0)) &&
+            (pLoLNode = LOL_COMPILER_NODE_GET(pTarget))
+        )
+    ) 
+        return LoLCompileInternalError;
+    
+    switch ( LOL_COMPILER_NODE_GET(pAstNode)->op_kind ) {
+        case OP_ADD_ASSIGN: kind = OP_ADD; break;
+        case OP_SUB_ASSIGN: kind = OP_SUB; break;
+        case OP_MUL_ASSIGN: kind = OP_MUL; break;
+        case OP_DIV_ASSIGN: kind = OP_DIV; break;
+        case OP_MOD_ASSIGN: kind = OP_MOD; break;
+        case OP_SHL_ASSIGN: kind = OP_BIT_SHL; break;
+        case OP_SHR_ASSIGN: kind = OP_BIT_SHR; break;
+        case OP_AND_ASSIGN: kind = OP_BIT_AND; break;
+        case OP_XOR_ASSIGN: kind = OP_BIT_XOR; break;
+        case OP_OR_ASSIGN:  kind = OP_BIT_OR; break;
+        
+        default: 
+            kind = OP_NOTHING;
+            break;
+    }
+
+    /* x = lol, x += lol_2, x ^= lol_3, and so on */
+    if ( pLoLNode->kind == N_IDENT ) {
+        szName = (LoLStr) pLoLNode->value;
+
+        /* Load the identifier before applying the compound assignment. */
+        if (
+            kind != OP_NOTHING &&
+            !pCtx->bMain && 
+            lol_compiler_local_add(pCtx, szName, LOL_SYMBOL_LOCAL) == LOL_OBJECT_NO_INDEX &&
+            ( s = lol_compiler_identifier_load(pCtx, szName) ) != LoLCompileSuccess
+        ) 
+            return LoLCompileCodeGenerationError;
+
+        /* Compile the value */
+        if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1))) != LoLCompileSuccess )
+            return s;
+
+        /* Emit compound assignment code */
+        if (
+            kind != OP_NOTHING &&
+            (s = lol_compiler_emit(pCtx, lol_compiler_binary_opcode(kind), LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess
+        )
+            return LoLCompileCodeGenerationError;
+            
+        return lol_compiler_identifier_store( pCtx, szName );
+    }
+
+    /* l[0] = lol; m["k"] = lol */
+    if ( pLoLNode->kind == N_INDEX ) {
+        if ( LOL_COMPILER_NODE_CHILD_COUNT(pTarget) != 2 )
+            return LoLCompileParsingError;
+
+        if (
+            (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pTarget, 0))) != LoLCompileSuccess ||
+            (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pTarget, 1))) != LoLCompileSuccess
+        )
+            return s;
+
+        /* Preserve the object and index so we can retrieve the current element value. */
+        if (
+            kind != OP_NOTHING &&
+            (
+                (s = lol_compiler_emit(pCtx, LOL_OP_DUP2, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess ||
+                (s = lol_compiler_emit(pCtx, LOL_OP_GET_INDEX, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess
+            )
+        )
+            return LoLCompileCodeGenerationError;
+
+        /* New element value */
+        if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1))) != LoLCompileSuccess )
+            return s;
+
+        if (
+            kind != OP_NOTHING &&
+            (s = lol_compiler_emit(pCtx, lol_compiler_binary_opcode(kind), LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess
+        )
+            return s;
+
+        return lol_compiler_emit( pCtx, LOL_OP_SET_INDEX, LOL_ZERO, LOL_ZERO );
+    }
+
+    /* obj.member = lol */
+    if ( pLoLNode->kind == N_MEMBER ) {
+        /* Get the member identifier */
+        if (
+            !(pLoLNode = LOL_COMPILER_NODE_GET(LOL_COMPILER_NODE_CHILD_AT(pTarget, 1))) ||
+            pLoLNode->kind != N_IDENT
+        )
+            return LoLCompileParsingError;
+
+        if (
+            (dwNameOff = lol_compiler_str_intern(pCtx->pCompiler, (LoLStr) pLoLNode->value)) == LOL_OBJECT_NO_INDEX
+        )
+            return LoLCompileInternalError;
+
+        /*
+        - TODO: `base` is a special case that requires custom handling.
+        */
+
+        /* Member object */
+        if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pTarget, 0))) != LoLCompileSuccess )
+            return s;
+
+        
+        /* Preserve the member so we can retrieve the current element value. */
+        if (
+            kind != OP_NOTHING &&
+            (
+                (s = lol_compiler_emit(pCtx, LOL_OP_DUP, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess ||
+                (s = lol_compiler_emit(pCtx, LOL_OP_GET_MEMBER, dwNameOff, LOL_ZERO)) != LoLCompileSuccess
+            )
+        )
+            return LoLCompileCodeGenerationError;
+
+        /* New element value */
+        if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1))) != LoLCompileSuccess )
+            return s;
+
+        if (
+            kind != OP_NOTHING &&
+            (s = lol_compiler_emit(pCtx, lol_compiler_binary_opcode(kind), LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess
+        )
+            return s;
+
+        return lol_compiler_emit( pCtx, LOL_OP_SET_MEMBER, dwNameOff, LOL_ZERO );
+    }
+
+    lol_compiler_raise( pCtx->pCompiler, pAstNode, "Invalid assignment target!" );
+    return LoLCompileCodeGenerationError;
+}
+
+static LoLCompileStatus lol_compiler_compile_increment(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    LoLNode *pLoLNode;
+    LoLDWord dwIdx;
+    LoLBool bInc;
+    LoLBool bPre;
+
+    if ( !(pAstNode && (pLoLNode = LOL_COMPILER_NODE_GET(pAstNode))) )
+        return LoLCompileInternalError;
+
+    bPre = ( pLoLNode->op_kind == OP_PRE_INC || pLoLNode->op_kind == OP_PRE_DEC );
+    bInc = ( pLoLNode->op_kind == OP_PRE_INC || pLoLNode->op_kind == OP_POST_INC );
+
+    pLoLNode = LOL_COMPILER_NODE_GET( LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) );
+
+    if ( pLoLNode->kind != N_IDENT ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "increment/decrement is currently supported only for identifiers" );
+        return LoLCompileCodeGenerationError;
+    }
+
+    if ( (dwIdx = lol_compiler_local_find(pCtx, (LoLStr) pLoLNode->value)) != LOL_OBJECT_NO_INDEX )
+        return lol_compiler_emit(
+            pCtx, 
+            bInc ? LOL_OP_INC : LOL_OP_DEC, 
+            dwIdx, 
+            LOL_OPERAND_LOCAL | (bPre ? LOL_MODE_PREFIX : LOL_MODE_POSTFIX)
+        );
+
+    if ( (dwIdx = lol_compiler_global_find(pCtx->pCompiler, (LoLStr) pLoLNode->value)) != LOL_OBJECT_NO_INDEX )
+        return lol_compiler_emit(
+            pCtx, 
+            bInc ? LOL_OP_INC : LOL_OP_DEC, 
+            dwIdx, 
+            LOL_OPERAND_GLOBAL | (bPre ? LOL_MODE_PREFIX : LOL_MODE_POSTFIX)
+        );
+
+    lol_compiler_raise( pCtx->pCompiler, pAstNode, "undefined variable increment!" );
+    return LoLCompileCodeGenerationError;
+}
+
+static LoLCompileStatus lol_compiler_child_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    LoLCompileStatus s;
+
+    for ( unsigned i = LOL_ZERO; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ )
+        if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, i))) != LoLCompileSuccess )
+            return s;
+
+    return LoLCompileSuccess;
+}
+
+static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pChild;
+    LoLNode *pLoLNode;
+    LoLNode *pLoLNode2;
+    LoLPtr pPtr;
+    LoLCompileStatus s;
+    LoLDWord dwIdx;
+    LoLOpcode code;
+
+    s = LoLCompileInternalError;
+
+    if ( !(pAstNode && (pLoLNode = LOL_COMPILER_NODE_GET(pAstNode))) )
+        return s;
+
+    switch ( pLoLNode->kind ) {
+        case N_PROGRAM:
+            
+        case N_BLOCK:
+            
+            for ( unsigned i = LOL_ZERO; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ ) {
+                pChild = LOL_COMPILER_NODE_CHILD_AT( pAstNode, i );
+
+                if ( (s = lol_compiler_node_compile(pCtx, pChild)) != LoLCompileSuccess )
+                    return s;
+                
+                /* Get the hell rid of unused values on the stack to prevent unnecessary stack growth. */
+                if (
+                    ( pLoLNode = LOL_COMPILER_NODE_GET(pChild) ) &&
+                    (
+                        pLoLNode->kind == N_IDENT || pLoLNode->kind == N_CALL ||
+                        pLoLNode->kind == N_MEMBER || pLoLNode->kind == N_INDEX ||
+                        pLoLNode->kind == N_BINOP || pLoLNode->kind == N_UNOP ||
+                        pLoLNode->kind == N_LIT_NOTHING || pLoLNode->kind == N_LIT_INT ||
+                        pLoLNode->kind == N_LIT_FLOAT || pLoLNode->kind == N_LIT_BOOL ||
+                        pLoLNode->kind == N_LIT_STRING || pLoLNode->kind == N_LIT_LIST ||
+                        pLoLNode->kind == N_LIT_MAP 
+                    )
+                ) {
+                    if ( (s = lol_compiler_emit(pCtx, LOL_OP_POP, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess)
+                        return s;
+                }
+            }
+
+            return LoLCompileSuccess;
+
+        case N_ASSIGN:
+            return lol_compiler_assign_compile( pCtx, pAstNode );
+
+        case N_EXPR_STMT:
+            s = lol_compiler_node_compile( pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) );
+            if ( s != LoLCompileSuccess )
+                return s;
+            return lol_compiler_emit( pCtx, LOL_OP_POP, LOL_ZERO, LOL_ZERO );
+
+        case N_IF:
+            return lol_compiler_if_compile( pCtx, pAstNode );
+
+        case N_NEXT:
+            if (
+                ( pPtr = lstack_getitem(pCtx->pLoops) ) &&
+                ( s = lol_compiler_emit(pCtx, LOL_OP_JUMP, ((LoLoop *) pPtr)->dwStartOff, LOL_ZERO) ) == LoLCompileSuccess
+            )
+                return s;
+
+            return LoLCompileInternalError;
+            
+        case N_STOP:
+            dwIdx = (LoLDWord) llist_size( pCtx->pCode );
+
+            /* Jump operands will be patched later */
+            if ( (s = lol_compiler_emit(pCtx, LOL_OP_JUMP, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess )
+                return s;
+
+            if (
+                ( pPtr = lstack_getitem(pCtx->pLoops) ) &&
+                LOL_COMPILER_LIST_PUSH(((LoLoop *) pPtr)->pBreaks, dwIdx)
+            ) 
+                return s; 
+
+            return LoLCompileInternalError;
+
+        case N_FOR:
+            return lol_compiler_for_compile( pCtx, pAstNode );
+
+        case N_WHILE:
+            return lol_compiler_while_compile( pCtx, pAstNode );
+
+        case N_TERNARY_COND:
+            if ( LOL_COMPILER_NODE_CHILD_COUNT(pAstNode) != 3 )
+                return LoLCompileParsingError;
+
+            /* HACK: Borrowing the IF compiler. 
+                Don't f*cking touch this unless you know what you're doing. */
+            return lol_compiler_if_compile( pCtx, pAstNode );
+
+        case N_NEED:
+            pLoLNode = LOL_COMPILER_NODE_GET( LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) );
+            if ( !pLoLNode || pLoLNode->kind != N_PATH )
+                return LoLCompileParsingError;
+
+            return lol_compiler_module_add(pCtx->pCompiler, (LoLStr) pLoLNode->value) == LOL_OBJECT_NO_INDEX ? LoLCompileInternalError : LoLCompileSuccess;
+        
+        case N_FUNC_DEF:
+            return lol_compiler_function_compile( pCtx, pAstNode );
+
+        case N_RET:
+            if ( LOL_COMPILER_NODE_CHILD_COUNT(pAstNode) ) {
+                if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO))) != LoLCompileSuccess )
+                    return s;
+            }
+
+            else {
+                if ( (dwIdx = lol_compiler_constant_add(pCtx->pCompiler, LOL_CONST_NOTHING, LOL_NULL, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+                    return LoLCompileInternalError;
+
+                if ( (s = lol_compiler_emit(pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_CONSTANT)) != LoLCompileSuccess )
+                    return s;
+            }
+
+            return lol_compiler_emit( pCtx, LOL_OP_RETURN, LOL_ZERO, LOL_ZERO );
+
+        case N_LIT_NOTHING:
+        case N_LIT_BOOL:
+        case N_LIT_INT:
+        case N_LIT_FLOAT:
+        case N_LIT_STRING:
+            if ( (dwIdx = lol_compiler_constant_lit(pCtx->pCompiler, pAstNode)) == LOL_OBJECT_NO_INDEX ) {
+                lol_compiler_raise( pCtx->pCompiler, pAstNode, "unable to add literal constant!" );
+                return LoLCompileInternalError;
+            }
+
+            return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_CONSTANT );
+            
+        case N_LIT_LIST:
+            if ( lol_compiler_constant_lit(pCtx->pCompiler, pAstNode) == LOL_OBJECT_NO_INDEX )
+                return LoLCompileInternalError;
+
+            if ( (s = lol_compiler_child_compile(pCtx, pAstNode)) != LoLCompileSuccess )
+                return s;
+
+            return lol_compiler_emit( pCtx, LOL_OP_BUILD_LIST, LOL_COMPILER_NODE_CHILD_COUNT(pAstNode), LOL_ZERO );
+            
+        case N_LIT_MAP:
+            if ( lol_compiler_constant_lit(pCtx->pCompiler, pAstNode) == LOL_OBJECT_NO_INDEX )
+                return LoLCompileInternalError;
+
+            for ( unsigned i = LOL_ZERO; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ )
+                if ( (s = lol_compiler_child_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, i))) != LoLCompileSuccess )
+                    return s;
+
+            return lol_compiler_emit( pCtx, LOL_OP_BUILD_MAP, LOL_COMPILER_NODE_CHILD_COUNT(pAstNode), LOL_ZERO );
+
+        case N_MAP_PAIR:
+            return lol_compiler_child_compile( pCtx, pAstNode );
+
+        case N_IDENT:
+            pLoLNode = LOL_COMPILER_NODE_GET( pAstNode );
+            
+            if ( (dwIdx = lol_compiler_local_find(pCtx, (LoLStr) pLoLNode->value )) != LOL_OBJECT_NO_INDEX )
+                return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_LOCAL );
+
+            if ( (dwIdx = lol_compiler_global_find(pCtx->pCompiler, (LoLStr) pLoLNode->value )) != LOL_OBJECT_NO_INDEX )
+                return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_GLOBAL );
+
+            lol_compiler_raise( pCtx->pCompiler, pAstNode, "undefined identifier!" );
+            return LoLCompileCodeGenerationError;
+
+        case N_BINOP:
+            pLoLNode = LOL_COMPILER_NODE_GET( pAstNode );
+            code = lol_compiler_binary_opcode( pLoLNode->op_kind );
+            if ( code == LOL_OP_HALT ) {
+                lol_compiler_raise( pCtx->pCompiler, pAstNode, "unsupported binary operator!" );
+                return LoLCompileCodeGenerationError;
+            }
+
+            return (
+                lol_compiler_node_compile( pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0) ) == LoLCompileSuccess &&
+                lol_compiler_node_compile( pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1) ) == LoLCompileSuccess &&
+                lol_compiler_emit(pCtx, code, LOL_ZERO, LOL_ZERO) == LoLCompileSuccess
+            ) ? LoLCompileSuccess : LoLCompileCodeGenerationError;
+
+        case N_UNOP:
+            if ( pLoLNode->op_kind == OP_PRE_INC || pLoLNode->op_kind == OP_PRE_DEC ||
+                pLoLNode->op_kind == OP_POST_INC || pLoLNode->op_kind == OP_POST_DEC )
+                return lol_compiler_compile_increment( pCtx, pAstNode );
+
+            if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0))) != LoLCompileSuccess )
+                return s;
+
+            if (
+                pLoLNode->op_kind != OP_NEG &&
+                pLoLNode->op_kind != OP_NOT &&
+                pLoLNode->op_kind != OP_BIT_NOT
+            )
+                return LoLCompileCodeGenerationError;
+
+            return lol_compiler_emit(
+                pCtx,
+                pLoLNode->op_kind == OP_NEG ? LOL_OP_NEG : pLoLNode->op_kind == OP_NOT ? LOL_OP_NOT : LOL_OP_BIT_NOT,
+                LOL_ZERO, LOL_ZERO
+            );
+            
+        case N_CALL:
+            return lol_compiler_call_compile( pCtx, pAstNode );
+
+        case N_INDEX:
+        return (
+            lol_compiler_node_compile( pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0) ) == LoLCompileSuccess &&
+            lol_compiler_node_compile( pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1) ) == LoLCompileSuccess &&
+            lol_compiler_emit(pCtx, LOL_OP_GET_INDEX, LOL_ZERO, LOL_ZERO) == LoLCompileSuccess
+        ) ? LoLCompileSuccess : LoLCompileCodeGenerationError;
+        
+        case N_MEMBER:
+            pLoLNode = LOL_COMPILER_NODE_GET( LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1) );
+            if ( !pLoLNode || pLoLNode->kind != N_IDENT )
+                return LoLCompileParsingError;
+
+            if ( 
+                (pLoLNode2 = LOL_COMPILER_NODE_GET(LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0))) &&
+                pLoLNode2->kind == N_IDENT &&
+                ( dwIdx = lol_compiler_module_find(pCtx->pCompiler, (LoLStr) pLoLNode2->value) ) != LOL_OBJECT_NO_INDEX
+            ) {
+                if ( (dwIdx = lol_compiler_import_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_UNKNOWN, dwIdx)) == LOL_OBJECT_NO_INDEX )
+                    return LoLCompileInternalError;
+
+                return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_IMPORT );
+            }
+            
+            if ( (dwIdx = lol_compiler_str_intern(pCtx->pCompiler, (LoLStr) pLoLNode->value)) == LOL_OBJECT_NO_INDEX )
+                return LoLCompileInternalError;
+
+            /* TODO: `base` is a special case needs to be handled */
+
+            return (
+                lol_compiler_node_compile( pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 0) ) == LoLCompileSuccess &&
+                lol_compiler_emit(pCtx, LOL_OP_GET_MEMBER, dwIdx, LOL_ZERO) == LoLCompileSuccess
+            ) ? LoLCompileSuccess : LoLCompileCodeGenerationError;
+
+        case N_CLASS:
+            return lol_compiler_class_compile( pCtx, pAstNode );
+
+        case N_IFACE:
+            return lol_compiler_iface_compile( pCtx, pAstNode );
+
+        case N_PATH:
+            return LoLCompileSuccess;
+
+        case N_FIELD:
+        case N_METHOD:
+        case N_BASE_CLASS:
+        case N_IFACE_REF:
+
+        default:
+            return LoLCompileCodeGenerationError;
+    }
+}
+
+static LoLVoid lol_compiler_reinit(LoLCompiler *pCompiler, LoLCompilerFlags flags) {
+    pCompiler->szSrcFile = LOL_NULL;
+    pCompiler->pAst = LOL_NULL;
+    pCompiler->bOwnsAst = LOL_FALSE;
+
+    LOL_COMPILER_LIST_NEW( pCompiler->pCode );
+    LOL_COMPILER_LIST_NEW( pCompiler->pMainCode );
+    LOL_COMPILER_LIST_NEW( pCompiler->pImports );
+    LOL_COMPILER_LIST_NEW( pCompiler->pExports );
+    LOL_COMPILER_LIST_NEW( pCompiler->pSymbols );
+    LOL_COMPILER_LIST_NEW( pCompiler->pStrings );
+    LOL_COMPILER_LIST_NEW( pCompiler->pModules );
+    LOL_COMPILER_LIST_NEW( pCompiler->pConstants );
+    LOL_COMPILER_LIST_NEW( pCompiler->pFunctions );
+    LOL_COMPILER_LIST_NEW( pCompiler->pGlobals );
+    LOL_COMPILER_LIST_NEW( pCompiler->pClasses );
+    LOL_COMPILER_LIST_NEW( pCompiler->pClassFields );
+    LOL_COMPILER_LIST_NEW( pCompiler->pClassMethods );
+    LOL_COMPILER_LIST_NEW( pCompiler->pClassBases );
+    LOL_COMPILER_LIST_NEW( pCompiler->pInterfaces );
+    LOL_COMPILER_LIST_NEW( pCompiler->pInterfaceMethods );
+    LOL_COMPILER_LIST_NEW( pCompiler->pClassInterfaces );
+    LOL_COMPILER_LIST_NEW( pCompiler->pErrs );
+
+    pCompiler->flags = flags;
+    pCompiler->bHasErr = LOL_FALSE;
+}
+
+LoLCompiler *lol_compiler_new(LoLCompilerFlags flags) {
+    LoLCompiler *pCompiler;
+
+    if ( pCompiler = (LoLCompiler *) malloc(sizeof(LoLCompiler)) )
+        lol_compiler_reinit( pCompiler, flags );
+
+    return pCompiler;
+}
+
+LoLCompileStatus lol_compiler_compile_src(LoLCompiler *pCompiler, LoLStr szSrcFile) {
+    LoLParser *pParser = LOL_NULL;
+    Tree *pLoLAst = LOL_NULL;
+    LoLCompileStatus status = LoLCompileParsingError;
+
+    pCompiler->szSrcFile = szSrcFile;
+    if ( !(pParser = lol_parser(pCompiler->szSrcFile)) )
+        goto COMPILE_SRC_FAIL;
+
+    if ( !(pLoLAst = lol_parser_launch(pParser)) ) 
+        goto COMPILE_SRC_FAIL;
+
+    if ( pParser->bErr )
+        goto COMPILE_SRC_FAIL;
+
+    pCompiler->bOwnsAst = LOL_TRUE;
+    lol_parser_done( &pParser );
+    return lol_compiler_compile_ast( pCompiler, pLoLAst );
+
+COMPILE_SRC_FAIL:
+    lol_compiler_raise( pCompiler, LOL_NULL, "source parsing failed!" );
+
+    if ( pParser ) {
+        lol_parser_done( &pParser );
+    }
+
+    if ( pLoLAst ) {
+        tree_cleanup( &pLoLAst );
+    }
+
+    return status;
+}
+
+LoLCompileStatus lol_compiler_compile_ast(LoLCompiler *pCompiler, Tree *pAst) {
+    LoLPtr pPtr;
+    LoLStr szMainModule;
+    LoLDWord dwIdx;
+    LoLDWord dwVal;
+    LoLCompileContext ctx = { LOL_ZERO };
+    LoLCompileStatus status = LoLCompileInternalError;
+    
+    if ( !pCompiler || !pAst || !pAst->pRoot )
+        return LoLCompileInternalError;
+
+    pCompiler->pAst = pAst;
+
+    ctx.pCompiler = pCompiler;
+    ctx.pCode = pCompiler->pMainCode;
+    ctx.pLocals = llist_init();
+    ctx.pLoops = lstack_init();
+    ctx.dwFunctionIdx = 0;
+    ctx.bMain = LOL_TRUE;
+
+    if ( !(ctx.pLocals && ctx.pLoops) ) {
+        lol_compiler_raise( pCompiler, LOL_NULL, "Failed to initialize main context!" );
+        goto COMPILE_AST_END;
+    }
+
+    szMainModule = LOL_NULL;
+    if ( pCompiler->szSrcFile ) {
+        if ( szMainModule = lol_strdup(pCompiler->szSrcFile, strlen(pCompiler->szSrcFile)) )
+            szMainModule = strtok( szMainModule, "." );
+    }
+
+    if ( (dwIdx = lol_compiler_module_add(pCompiler, szMainModule ? szMainModule : "__MASTER__")) == LOL_OBJECT_NO_INDEX )
+        goto COMPILE_AST_END;
+
+    if ( lol_compiler_function_add(pCompiler, "lol_main", dwIdx) == LOL_OBJECT_NO_INDEX )
+        goto COMPILE_AST_END;
+
+    if (
+        lol_compiler_node_compile( &ctx, pCompiler->pAst->pRoot ) != LoLCompileSuccess || 
+        lol_compiler_emit( &ctx, LOL_OP_HALT, LOL_ZERO, LOL_ZERO ) != LoLCompileSuccess
+    ) 
+        goto COMPILE_AST_END;
+
+    if ( ctx.dwNextLocal > UINT16_MAX ) {
+        lol_compiler_raise( ctx.pCompiler, pCompiler->pAst->pRoot, "Main local count exceeds the object format limit" );
+        goto COMPILE_AST_END;
+    }
+
+    pPtr = llist_getitem( pCompiler->pFunctions );
+
+    ( (LoLObjFunc *) pPtr )->wLocalCount = ctx.dwNextLocal;
+    ( (LoLObjFunc *) pPtr )->dwCodeSize = (LoLDWord) llist_size( pCompiler->pMainCode ) * LOL_BYTECODE_INSTRUCTION_SIZE ;
+
+    /* Main code size in bytes */
+    dwVal = LOL_COMPILER_CODE_OFFSET( llist_size(pCompiler->pMainCode) );
+
+    /* Since the main code resides at the beginning of the section, we need to fix up the jump offsets. */
+    for ( LoLObjInst *p = (LoLObjInst *) llist_getitem(pCompiler->pCode); p; p = (LoLObjInst *) llist_next(pCompiler->pCode) )
+        if ( p->code == LOL_OP_JUMP || p->code == LOL_OP_JUMP_IF_NOT )
+            p->dwOperandA += dwVal;
+        else if ( p->code == LOL_OP_ITER_NEXT )
+            p->dwOperandB += dwVal;
+
+    /* Fixup functions */
+    while ( pPtr = llist_next(pCompiler->pFunctions) ) {
+        if ( ((LoLObjFunc *) pPtr)->dwCodeSize )
+            ( (LoLObjFunc *) pPtr )->dwCodeOff += LOL_COMPILER_CODE_OFFSET( llist_size(pCompiler->pMainCode) );
+
+        if ( !(((LoLObjFunc *) pPtr)->dwFlags & LOL_FUNC_FLAG_DEFINED) ) {
+            if (pCompiler->flags & LOL_COMPILER_STRICT) {
+                lol_compiler_raise( pCompiler, NULL, "Function was called but has no definition in this module" );
+                goto COMPILE_AST_END;
+            }
+
+            ( (LoLObjFunc *) pPtr )->dwFlags |= LOL_FUNC_FLAG_EXTERNAL;
+            ( (LoLObjFunc *) pPtr )->dwCodeOff = LOL_ZERO;
+            ( (LoLObjFunc *) pPtr )->dwCodeSize = LOL_ZERO;
+        }
+    }
+
+    /*
+    - TODO: Fixup & Validating Classes and Interfaces
+    */
+
+    /* HACK: There's no need to create a new temp list, copy main and code lists, then clean everything up
+        Instead, we can simply insert instructions into the code list in reverse order at the beginning of the code list */
+    dwIdx = (LoLDWord) llist_size( pCompiler->pMainCode );
+    while ( dwIdx-- )
+        if ( !llist_insertAtFirst(pCompiler->pCode, llist_getitemAt(pCompiler->pMainCode, dwIdx), sizeof(LoLObjInst), malloc, free, LOL_NULL, LOL_NULL) )
+            goto COMPILE_AST_END;
+
+    status = LoLCompileSuccess;
+COMPILE_AST_END:
+    lol_compiler_context_done( &ctx );
+    return status;
+}
+
+LoLVoid lol_compiler_done(LoLCompiler **ppCompiler) {
+
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pCode );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pMainCode );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pImports );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pExports );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pSymbols );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pStrings );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pModules );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pConstants );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pFunctions );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pGlobals );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pClasses );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pClassFields );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pClassMethods );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pClassBases );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pInterfaces );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pInterfaceMethods );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pClassInterfaces );
+    LOL_COMPILER_LIST_DONE( (*ppCompiler)->pErrs );
+
+    if ( (*ppCompiler)->pAst && (*ppCompiler)->bOwnsAst )
+        tree_cleanup( &(*ppCompiler)->pAst );
+
+    free( *ppCompiler );
+    ( *ppCompiler ) = LOL_NULL;
+}
