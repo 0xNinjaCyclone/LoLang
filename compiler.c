@@ -390,7 +390,7 @@ static LoLDWord lol_compiler_module_add(LoLCompiler *pCompiler, LoLStr szModule)
         import.dwNameOff = module.dwNameOff;
         import.dwType = LOL_SYMBOL_MODULE;
         import.dwFlags = module.dwIdx;
-        if ( LOL_COMPILER_LIST_PUSH(pCompiler->pImports, import) ) {
+        if ( !LOL_COMPILER_LIST_PUSH(pCompiler->pImports, import) ) {
             /* Failed to push an imported module!! */
         }
     }
@@ -936,8 +936,10 @@ static LoLCompileStatus lol_compiler_assign_compile(LoLCompileContext *pCtx, Tre
         if (
             kind != OP_NOTHING &&
             !pCtx->bMain && 
-            lol_compiler_local_add(pCtx, szName, LOL_SYMBOL_LOCAL) == LOL_OBJECT_NO_INDEX &&
-            ( s = lol_compiler_identifier_load(pCtx, szName) ) != LoLCompileSuccess
+            ! ( /* Thanks to De Morgan's law. Don't panic, bro. Everything is logically correct. */
+                lol_compiler_local_add(pCtx, szName, LOL_SYMBOL_LOCAL) != LOL_OBJECT_NO_INDEX &&
+                ( s = lol_compiler_identifier_load(pCtx, szName) ) == LoLCompileSuccess
+            )
         ) 
             return LoLCompileCodeGenerationError;
 

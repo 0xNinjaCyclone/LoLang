@@ -266,7 +266,7 @@ LoLBool lol_object_check(LoLBuffer *pObjCode) {
         if ( ((LoLObjectSectionDirectory *) qwPtr)->dwType > (LoLQWord) LOL_SECTION_CODE )
             return LOL_FALSE;
 
-        if ( dwValueB != ((LoLObjectSectionDirectory *) qwPtr)->dwOff )
+        if ( dwValueB != ((LoLObjectSectionDirectory *) qwPtr)->dwOff || dwValueB > lol_buffer_size(pObjCode) )
             return LOL_FALSE;
 
         if ( ((LoLObjectSectionDirectory *) qwPtr)->dwType == (LoLQWord) LOL_SECTION_CODE ) {
