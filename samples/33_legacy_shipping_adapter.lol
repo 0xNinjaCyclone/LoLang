@@ -1,12 +1,14 @@
+need lol
+
 # A legacy service with an interface we cannot change.
 class LegacyShippingProvider {
     exposed define calculate_cost(weight_kg, destination_code) {
-        print("Legacy provider calculating shipping")
+        lol.print("Legacy provider calculating shipping")
         return weight_kg * 25
     }
 
     exposed define dispatch_package(package_code, destination_code) {
-        print("Legacy provider dispatching " + package_code)
+        lol.print("Legacy provider dispatching " + package_code)
     }
 }
 
@@ -49,7 +51,7 @@ class ShippingFacade {
     exposed define process(package) {
         cost = this.shipping.quote(package)
 
-        print("Shipping cost: " + cost)
+        lol.print("Shipping cost: " + cost)
 
         this.shipping.ship(package)
 
@@ -62,9 +64,9 @@ adapter = LegacyShippingAdapter(legacy)
 shipping = ShippingFacade(adapter)
 
 package = {
-    code: "PKG-1001",
-    weight: 4,
-    destination: "CAI"
+    "code": "PKG-1001",
+    "weight": 4,
+    "destination": "CAI"
 }
 
 shipping.process(package)

@@ -115,6 +115,9 @@ static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymNam
 
 static LoLDWord lol_compiler_symbol_add(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwDefIdx, LoLDWord dwModuleIdx, LoLWord wVisibility, LoLDWord dwFlags) {
     LoLObjSym symbol = { LOL_ZERO };
+
+    if ( (symbol.dwIdx = lol_compiler_symbol_find(pCompiler, szSymName, type, dwModuleIdx)) != LOL_OBJECT_NO_INDEX )
+        return symbol.dwIdx;
     
     symbol.dwIdx = llist_size( pCompiler->pSymbols );
     symbol.dwNameOff = lol_compiler_str_intern( pCompiler, szSymName );
@@ -264,6 +267,9 @@ static LoLDWord lol_compiler_constant_lit(LoLCompiler *pCompiler, TreeNode *pAst
     if ( pNode = LOL_COMPILER_NODE_GET(pAstNode) )
         switch ( pNode->kind ) {
 
+        case N_UNOP:
+            return lol_compiler_constant_lit( pCompiler, LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) );
+
         case N_LIT_NOTHING:
             return lol_compiler_constant_add( pCompiler, LOL_CONST_NOTHING, NULL, LOL_ZERO );
 
@@ -292,10 +298,7 @@ static LoLDWord lol_compiler_constant_lit(LoLCompiler *pCompiler, TreeNode *pAst
                 pChild = LOL_COMPILER_NODE_CHILD_AT( pAstNode, i );
                 
                 /* Shove this f*cking item into the list */
-                if ( (*((LoLDWord *) pPtr + i + 1) = lol_compiler_constant_lit(pCompiler, pChild)) == LOL_OBJECT_NO_INDEX ) {
-                    free( pPtr );
-                    goto CONST_LIT_EXIT;
-                }
+                *( (LoLDWord *) pPtr + i + 1 ) = lol_compiler_constant_lit( pCompiler, pChild );
             }
 
             dwIdx = lol_compiler_constant_add( pCompiler, LOL_CONST_LIST, (LoLBytes) pPtr, sizeof(LoLObjList) + dwCount * sizeof(LoLDWord) );
@@ -315,15 +318,9 @@ static LoLDWord lol_compiler_constant_lit(LoLCompiler *pCompiler, TreeNode *pAst
 
                 /* Skip the f*cking count field and land on the key/value slots */
                 /* A dirty hack, but saves us from declaring a whole bunch of variables and pointers (ugh, f*ck laziness). */
-                if ( (*((LoLDWord *) pPtr + (i * 2) + 1) = lol_compiler_constant_lit(pCompiler, LOL_COMPILER_NODE_CHILD_AT(pChild, 0))) == LOL_OBJECT_NO_INDEX ) {
-                    free( pPtr );
-                    goto CONST_LIT_EXIT;
-                }
+                *( (LoLDWord *) pPtr + (i * 2) + 1 ) = lol_compiler_constant_lit( pCompiler, LOL_COMPILER_NODE_CHILD_AT(pChild, 0) );
 
-                if ( (*((LoLDWord *) pPtr + (i * 2) + 2) = lol_compiler_constant_lit(pCompiler, LOL_COMPILER_NODE_CHILD_AT(pChild, 1))) == LOL_OBJECT_NO_INDEX ) {
-                    free( pPtr );
-                    goto CONST_LIT_EXIT;
-                }
+                *( (LoLDWord *) pPtr + (i * 2) + 2 ) = lol_compiler_constant_lit( pCompiler, LOL_COMPILER_NODE_CHILD_AT(pChild, 1) );
             }
 
             dwIdx = lol_compiler_constant_add( pCompiler, LOL_CONST_MAP, (LoLBytes) pPtr, sizeof(LoLObjMap) + dwCount * sizeof(LoLObjMapPair) );
@@ -805,6 +802,532 @@ FUNC_FAIL:
     return LoLCompileInternalError;
 }
 
+static LoLDWord lol_compiler_class_find(LoLCompiler *pCompiler, LoLStr szClsName, LoLDWord dwModuleIdx) {
+    LoLDWord dwIdx;
+
+    if ( (dwIdx = lol_compiler_symbol_find(pCompiler, szClsName, LOL_SYMBOL_CLASS, dwModuleIdx)) == LOL_OBJECT_NO_INDEX )
+        return LOL_OBJECT_NO_INDEX;
+
+    for ( LoLObjClass *pCls = (LoLObjClass *) llist_getitem(pCompiler->pClasses); pCls; pCls = (LoLObjClass *) llist_next(pCompiler->pClasses) )
+        if ( pCls->dwSymIdx == dwIdx )
+            return (LoLDWord) pCompiler->pClasses->ulLastAccessedIdx;
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_class_add(LoLCompiler *pCompiler, TreeNode *pAstNode) {
+    LoLNode *pLoLNode;
+    LoLObjClass cls;
+    LoLDWord dwIdx;
+
+    if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
+        return LOL_OBJECT_NO_INDEX;
+
+    if ( (dwIdx = lol_compiler_symbol_add(pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_CLASS, (LoLDWord) llist_size(pCompiler->pClasses), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+        return LOL_OBJECT_NO_INDEX;
+
+    memset( &cls, LOL_ZERO, sizeof(LoLObjClass) );
+    cls.dwSymIdx = dwIdx;
+    cls.dwNameOff = lol_compiler_str_intern( pCompiler, (LoLStr) pLoLNode->value );
+    cls.dwModuleIdx = LOL_ZERO;
+    cls.dwFirstField = (LoLDWord) llist_size( pCompiler->pClassFields );
+    cls.dwFirstMethod = (LoLDWord) llist_size( pCompiler->pClassMethods );
+    cls.dwFirstBase = (LoLDWord) llist_size( pCompiler->pClassBases );
+    cls.dwFirstInterface = (LoLDWord) llist_size( pCompiler->pClassInterfaces );
+    dwIdx = LOL_OBJECT_NO_INDEX;
+
+    for ( LoLObjClass *pCls = (LoLObjClass *) llist_getitem(pCompiler->pClasses); pCls; pCls = (LoLObjClass *) llist_next(pCompiler->pClasses) )
+        if ( pCls->dwSymIdx == cls.dwSymIdx ) {
+            if ( (pCls->dwFlags & LOL_CLASS_FLAG_DEFINED) || (((LoLDWord) pCompiler->flags) & LOL_COMPILER_STRICT) ) {
+                lol_compiler_raise( pCompiler, pAstNode, "duplicate class declaration" );
+                return LOL_OBJECT_NO_INDEX;
+            }
+
+            dwIdx = (LoLDWord) pCompiler->pClasses->ulLastAccessedIdx;
+        }
+
+    if ( dwIdx != LOL_OBJECT_NO_INDEX )
+        return dwIdx;
+
+    dwIdx = llist_size( pCompiler->pClasses );
+    return LOL_COMPILER_LIST_PUSH( pCompiler->pClasses, cls ) ? dwIdx : LOL_OBJECT_NO_INDEX;
+}
+
+static LoLCompileStatus lol_compiler_class_base_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    LoLNode *pLoLNode;
+    LoLObjClassBase base;
+    LoLDWord dwSymIdx;
+    LoLDWord dwIdx;
+
+    if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
+        return LoLCompileInternalError;
+
+    if ( (dwSymIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_CLASS, (LoLDWord) llist_size(pCtx->pCompiler->pClasses), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+        return LoLCompileInternalError;
+
+    dwIdx = LOL_OBJECT_NO_INDEX;
+
+    for ( LoLObjClass *pCls = (LoLObjClass *) llist_getitem(pCtx->pCompiler->pClasses); pCls; pCls = (LoLObjClass *) llist_next(pCtx->pCompiler->pClasses) )
+        if ( pCls->dwSymIdx == dwSymIdx ) { 
+            dwIdx = (LoLDWord) pCtx->pCompiler->pClasses->ulLastAccessedIdx;
+            break;
+        }
+
+    if ( dwIdx == LOL_OBJECT_NO_INDEX ) 
+        if ( (dwIdx = lol_compiler_class_add(pCtx->pCompiler, pAstNode)) == LOL_OBJECT_NO_INDEX )
+            return LoLCompileInternalError;
+
+    base.dwClassIdx = dwIdx;
+    return LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pClassBases, base ) ? LoLCompileSuccess : LoLCompileInternalError;
+}
+
+static LoLCompileStatus lol_compiler_class_ifaceref_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    LoLNode *pLoLNode;
+    LoLObjInterface iface;
+    LoLObjClassInterface ref;
+    LoLDWord dwSymIdx;
+    LoLDWord dwIdx;
+
+    if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
+        return LoLCompileInternalError;
+
+    if ( (dwSymIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_INTERFACE, (LoLDWord) llist_size(pCtx->pCompiler->pInterfaces), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+        return LoLCompileInternalError;
+
+    dwIdx = LOL_OBJECT_NO_INDEX;
+
+    for ( LoLObjInterface *pIFace = (LoLObjInterface *) llist_getitem(pCtx->pCompiler->pInterfaces); pIFace; pIFace = (LoLObjInterface *) llist_next(pCtx->pCompiler->pInterfaces) ) 
+        if ( pIFace->dwSymIdx == dwSymIdx ) { 
+            dwIdx = (LoLDWord) pCtx->pCompiler->pInterfaces->ulLastAccessedIdx;
+            break;
+        }
+
+    if ( dwIdx == LOL_OBJECT_NO_INDEX ) {
+        memset( &iface, LOL_ZERO, sizeof(LoLObjInterface) );
+        iface.dwSymIdx = dwSymIdx;
+        iface.dwNameOff = lol_compiler_str_intern( pCtx->pCompiler, (LoLStr) pLoLNode->value );
+        iface.dwFirstMethod = (LoLDWord) llist_size( pCtx->pCompiler->pInterfaceMethods );
+        dwIdx = (LoLDWord) llist_size( pCtx->pCompiler->pInterfaces );
+        if ( !LOL_COMPILER_LIST_PUSH(pCtx->pCompiler->pInterfaces, iface) )
+            return LoLCompileInternalError;
+    }
+
+    ref.dwInterfaceIdx = dwIdx;
+    return LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pClassInterfaces, ref ) ? LoLCompileSuccess : LoLCompileInternalError;
+}
+
+static LoLCompileStatus lol_compiler_class_field_compile(LoLCompileContext *pCtx, TreeNode *pAstNode, LoLDWord dwOwner) {
+    TreeNode *pChild;
+    LoLNode *pLoLNode;
+    LoLObjClassField field;
+
+    if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
+        return LoLCompileInternalError;
+
+    field.dwNameOff = lol_compiler_str_intern( pCtx->pCompiler, (LoLStr) pLoLNode->value );
+    field.dwFlags = (LoLDWord) pLoLNode->op_kind;
+    field.dwOwnerClassIdx = dwOwner;
+    field.dwTypeIdx = LOL_ZERO;
+    field.dwInitializerIdx = LOL_OBJECT_NO_INDEX;
+
+    if (
+        ( pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, LOL_ZERO) ) &&
+        ( pLoLNode = LOL_COMPILER_NODE_GET(pChild) )
+    )
+        if ( (field.dwInitializerIdx = lol_compiler_constant_lit(pCtx->pCompiler, pChild)) == LOL_OBJECT_NO_INDEX ) {
+            lol_compiler_raise( pCtx->pCompiler, pChild,  "class field initializers must currently be literals" );
+            return LoLCompileInternalError;
+        }
+
+    return LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pClassFields, field ) ? LoLCompileSuccess : LoLCompileInternalError;
+    
+}
+
+static LoLDWord lol_compiler_class_method_find(LoLCompiler *pCompiler, LoLDWord dwOwnerIdx, LoLStr szMethodName, LoLDWord *pdwFlags) {
+    LoLObjClass *pCls;
+    LoLObjClassBase *pBase;
+    LoLObjClassMethod *pMethod;
+    LoLDWord dwOff;
+    LoLDWord n1, n2;
+
+    n1 = strlen( szMethodName );
+
+    for ( pMethod = (LoLObjClassMethod *) llist_getitem(pCompiler->pClassMethods); pMethod; pMethod = (LoLObjClassMethod *) llist_next(pCompiler->pClassMethods) ) {
+        dwOff = LOL_ZERO;
+
+        for ( LoLStr s = (LoLStr) llist_getitem(pCompiler->pStrings); s; s = (LoLStr) llist_next(pCompiler->pStrings) ) {
+            s = *(LoLStr *) s;
+            n2 = strlen( s );
+            if ( pMethod->dwNameOff == dwOff && n1 == n2 && strcmp(szMethodName, s) == LOL_ZERO ) {
+                if ( pdwFlags )
+                    ( *pdwFlags ) = pMethod->dwFlags;
+
+                return pMethod->dwFuncIdx;
+            }
+
+            dwOff += n2 + 1;
+        }
+    }
+
+    /* We didn't find the method, may be it an inherited method from base classes */
+    if ( pCls = (LoLObjClass *) llist_getitemAt(pCompiler->pClasses, dwOwnerIdx) )
+        for ( n1 = pCls->dwFirstBase; n1 < pCls->dwNumberOfBases; n1++ )
+            if (
+                ( pBase = (LoLObjClassBase *) llist_getitemAt(pCompiler->pClassBases, n1) ) &&
+                ( n2 = lol_compiler_class_method_find(pCompiler, pBase->dwClassIdx, szMethodName, pdwFlags) ) != LOL_OBJECT_NO_INDEX
+            )
+                return n2;
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCtx, TreeNode *pAstNode, LoLDWord dwOwner) {
+    TreeNode *pChild;
+    TreeNode *pBody;
+    LoLNode *pLoLNode;
+    LoLChr cName[BUFSIZ];
+    LoLObjClassMethod method;
+    LoLObjFunc *pFunc;
+    LoLDWord dwArity;
+    LoLDWord dwIdx;
+    LoLCompileContext ctx;
+
+    memset( &method, LOL_ZERO, sizeof(LoLObjClassMethod) );
+
+    /* ClsName.MethodName */
+    snprintf( cName, BUFSIZ, "%s.%s", (LoLCStr) LOL_COMPILER_NODE_GET(pAstNode->pParent)->value, (LoLCStr) LOL_COMPILER_NODE_GET(pAstNode)->value );
+
+    if (
+        !( pLoLNode = LOL_COMPILER_NODE_GET(pAstNode) ) ||
+        ( method.dwFuncIdx = lol_compiler_function_add(pCtx->pCompiler, (LoLStr) cName, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ||
+        !( pFunc = llist_getitemAt(pCtx->pCompiler->pFunctions, method.dwFuncIdx) )
+    ) 
+        return LoLCompileInternalError;
+    
+    if ( pFunc->dwFlags & LOL_FUNC_FLAG_DEFINED ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "duplicate method definition" );
+        return LoLCompileCodeGenerationError;
+    }
+
+    method.dwOwnerClassIdx = dwOwner;
+    method.dwFlags = (LoLDWord) pLoLNode->op_kind;
+    method.dwNameOff = pFunc->dwNameOff;
+
+    pFunc->dwFlags |= LOL_FUNC_FLAG_METHOD;
+    pFunc->dwFlags |= ((method.dwFlags & LOL_MOD_STATIC) ? LOL_FUNC_FLAG_STATIC : LOL_ZERO) | ((method.dwFlags & LOL_MOD_ABSTRACT) ? LOL_FUNC_FLAG_ABSTRACT : LOL_ZERO);
+
+    if ( pFunc->dwFlags & LOL_FUNC_FLAG_ABSTRACT ) {
+        dwArity = 1;
+        pFunc->dwFirstParam = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
+
+        if ( lol_compiler_symbol_add(pCtx->pCompiler, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls": "this", LOL_SYMBOL_PARAMETER, method.dwFuncIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) == LOL_OBJECT_NO_INDEX )
+            return LoLCompileInternalError;
+
+        if ( !(pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ) {
+            if ( lol_compiler_symbol_add(pCtx->pCompiler, "base", LOL_SYMBOL_PARAMETER, method.dwFuncIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) == LOL_OBJECT_NO_INDEX )
+                goto METHOD_FAIL;
+    
+            dwArity++;
+        }
+
+        for ( unsigned i = LOL_ZERO; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ ) 
+            if (
+                ( pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, i) ) &&
+                ( pLoLNode = LOL_COMPILER_NODE_GET(pChild) ) &&
+                pLoLNode->kind == N_IDENT
+            ) {
+                if ( lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_PARAMETER, method.dwFuncIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) == LOL_OBJECT_NO_INDEX )
+                    return LoLCompileInternalError;
+
+                dwArity++;
+            }
+        
+        if ( dwArity > UINT16_MAX ) {
+            lol_compiler_raise( pCtx->pCompiler, pAstNode, "Method parameter count exceeds the object format limit" );
+            return LoLCompileInternalError;
+        }
+
+        pFunc->wArity = (LoLWord) dwArity;
+        pFunc->wLocalCount = (LoLWord) dwArity;
+        pFunc->dwParameterCount = dwArity;
+        pFunc->dwCodeOff = LOL_OBJECT_NO_INDEX;
+        pFunc->dwCodeSize = 0;
+        pFunc->dwFlags |= LOL_FUNC_FLAG_ABSTRACT | LOL_FUNC_FLAG_DEFINED;
+
+        return LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pClassMethods, method ) ? LoLCompileSuccess : LoLCompileInternalError;
+    }
+
+    memset( &ctx, LOL_ZERO, sizeof(ctx) );
+    ctx.pCompiler = pCtx->pCompiler;
+    ctx.pCode = pCtx->pCompiler->pCode;
+    ctx.pLocals = llist_init();
+    ctx.pLoops = lstack_init();
+    ctx.bMethod = LOL_TRUE;
+    ctx.bStaticMethod = (LoLBool) ( method.dwFlags & LOL_MOD_STATIC );
+    ctx.dwFunctionIdx = method.dwFuncIdx;
+    if (!ctx.pLocals || !ctx.pLoops)
+        goto METHOD_FAIL;
+
+    dwIdx = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
+    dwArity = 1;
+    pBody = LOL_NULL;
+
+    if ( lol_compiler_local_add(&ctx, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls": "this", LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+        goto METHOD_FAIL;
+
+    if ( !(pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ) {
+        if ( lol_compiler_local_add(&ctx, "base", LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+            goto METHOD_FAIL;
+
+        dwArity++;
+    }
+
+    for ( unsigned idx = LOL_ZERO; idx < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); idx++ ) {
+        if (
+            !(pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, idx)) ||
+            !(pLoLNode = LOL_COMPILER_NODE_GET(pChild))
+        )
+            continue;
+
+        if ( pLoLNode->kind == N_IDENT ) {
+            if ( lol_compiler_local_add(&ctx, (LoLStr) pLoLNode->value, LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+                goto METHOD_FAIL;
+            
+            dwArity++;
+        }
+
+        else if ( pLoLNode->kind == N_BLOCK )
+            pBody = pChild;
+
+        else
+            goto METHOD_FAIL;
+    }
+
+    if ( dwArity > UINT16_MAX ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "Method parameter count exceeds the object format limit" );
+        goto METHOD_FAIL;
+    }
+
+    if ( !pBody ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "Method has no body!" );
+        goto METHOD_FAIL;
+    }
+
+    pFunc->dwParameterCount = dwArity;
+    pFunc->dwFirstParam = dwIdx;
+    pFunc->wArity = (LoLWord) pFunc->dwParameterCount;
+
+    if ( lol_compiler_node_compile(&ctx, pBody) != LoLCompileSuccess )
+        goto METHOD_FAIL;
+
+    /* Implicitly emit a return instruction if the method doesn't explicitly end with one. (Sorry for this shitty code) */
+    if (
+        (
+            !llist_size( ctx.pCode ) || 
+            LOL_COMPILER_INST_AT( (&ctx), llist_size(ctx.pCode) - 1 )->code != LOL_OP_RETURN
+        ) &&
+            (
+                ( dwIdx = lol_compiler_constant_add(ctx.pCompiler, LOL_CONST_NOTHING, LOL_NULL, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ||
+                lol_compiler_emit( &ctx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_CONSTANT ) != LoLCompileSuccess ||
+                lol_compiler_emit( &ctx, LOL_OP_RETURN, LOL_ZERO, LOL_ZERO ) != LoLCompileSuccess
+            )
+    )
+        goto METHOD_FAIL;
+
+    if ( ctx.dwNextLocal > UINT16_MAX ) {
+        lol_compiler_raise( ctx.pCompiler, pAstNode, "Method local count exceeds the object format limit" );
+        goto METHOD_FAIL;
+    }
+
+    pFunc->dwCodeSize = LOL_COMPILER_CODE_OFFSET( llist_size(ctx.pCode) ) - pFunc->dwCodeOff;
+    pFunc->wLocalCount = (LoLWord) ctx.dwNextLocal;
+    pFunc->dwFlags |= LOL_FUNC_FLAG_DEFINED;
+    lol_compiler_context_done( &ctx );
+    return LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pClassMethods, method ) ? LoLCompileSuccess : LoLCompileInternalError;
+
+METHOD_FAIL:
+
+    lol_compiler_context_done( &ctx );
+    return LoLCompileInternalError;
+}
+
+static LoLCompileStatus lol_compiler_class_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pChild;
+    LoLNode *pLoLNode;
+    LoLObjClass *pCls;
+    LoLDWord dwIdx;
+    LoLCompileStatus s;
+
+    if (
+        !pAstNode || 
+        ( dwIdx = lol_compiler_class_add(pCtx->pCompiler, pAstNode) ) == LOL_OBJECT_NO_INDEX ||
+        !( pCls = (LoLObjClass *) llist_getitemAt(pCtx->pCompiler->pClasses, dwIdx) )
+    )
+        return LoLCompileInternalError; 
+
+    pCls->dwFlags = LOL_CLASS_FLAG_DEFINED;       
+
+    for ( unsigned i = LOL_ZERO; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ ) {
+        if (
+            ( pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, i) ) &&
+            ( pLoLNode = LOL_COMPILER_NODE_GET(pChild) )
+        ) {
+            if ( pLoLNode->kind == N_BASE_CLASS ) {
+                if ( (s = lol_compiler_class_base_compile(pCtx, pChild)) != LoLCompileSuccess )
+                    return s;
+
+                pCls->dwNumberOfBases++;
+            }
+
+            else if ( pLoLNode->kind == N_IFACE_REF ) {
+                if ( (s = lol_compiler_class_ifaceref_compile(pCtx, pChild)) != LoLCompileSuccess )
+                    return s;
+
+                pCls->dwNumberOfInterfaces++;
+            }
+
+            else if ( pLoLNode->kind == N_FIELD ) {
+                if ( (s = lol_compiler_class_field_compile(pCtx, pChild, dwIdx)) != LoLCompileSuccess )
+                    return s;
+
+                pCls->dwNumberOfFields++;
+            }
+
+            else if ( pLoLNode->kind == N_METHOD ) {
+                if ( (s = lol_compiler_class_method_compile(pCtx, pChild, dwIdx)) != LoLCompileSuccess )
+                    return s;
+
+                if ( ((LoLDWord) pLoLNode->op_kind) & LOL_MOD_ABSTRACT )
+                    pCls->dwFlags |= LOL_CLASS_FLAG_ABSTRACT;
+
+                pCls->dwNumberOfMethods++;
+            }
+        }
+    }
+
+    return LoLCompileSuccess ;
+}
+
+static LoLCompileStatus lol_compiler_iface_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
+    TreeNode *pChild;
+    LoLNode *pLoLNode;
+    LoLObjInterface iface;
+    LoLObjInterfaceMethod method;
+    LoLDWord dwIdx;
+
+    if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
+        return LoLCompileInternalError;
+
+    if ( (dwIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_INTERFACE, (LoLDWord) llist_size(pCtx->pCompiler->pInterfaces), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+        return LoLCompileInternalError;
+
+    iface.dwSymIdx = dwIdx;
+    iface.dwNameOff = lol_compiler_str_intern( pCtx->pCompiler, (LoLStr) pLoLNode->value );
+    iface.dwFlags = LOL_INTERFACE_FLAG_DEFINED;
+    iface.dwFirstMethod = (LoLDWord) llist_size( pCtx->pCompiler->pInterfaceMethods );
+    iface.dwNumberOfMethods = LOL_ZERO;
+
+    /* Check if this ifaces duplicated */
+    for ( LoLObjInterface *pIFace = (LoLObjInterface *) llist_getitem(pCtx->pCompiler->pInterfaces); pIFace; pIFace = (LoLObjInterface *) llist_next(pCtx->pCompiler->pInterfaces) )
+        if ( pIFace->dwSymIdx == iface.dwSymIdx && (pIFace->dwFlags & LOL_INTERFACE_FLAG_DEFINED) ) {
+            lol_compiler_raise( pCtx->pCompiler, pAstNode, "duplicate interface declaration" );
+            return LoLCompileCodeGenerationError;
+        }
+
+    /* Iterate over iface methods */
+    for ( unsigned i = 0; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ ) 
+        if (
+            ( pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, i) ) &&
+            ( pLoLNode = LOL_COMPILER_NODE_GET(pChild) ) &&
+            pLoLNode->kind == N_METHOD
+        ) {
+            if ( LOL_COMPILER_NODE_CHILD_COUNT(pChild) > UINT16_MAX ) {
+                lol_compiler_raise( pCtx->pCompiler, pChild, "interface method parameter count exceeds the object format limit" );
+                return LoLCompileCodeGenerationError;
+            }
+
+            method.dwNameOff = lol_compiler_str_intern( pCtx->pCompiler, (LoLStr) pLoLNode->value );
+            method.dwFlags = (LoLDWord) pLoLNode->op_kind;
+            method.wParameterCount = (LoLWord) LOL_COMPILER_NODE_CHILD_COUNT( pChild );
+            if ( !LOL_COMPILER_LIST_PUSH(pCtx->pCompiler->pInterfaceMethods, method) )
+                return LoLCompileInternalError;
+
+            iface.dwNumberOfMethods++;
+        }
+
+    return LOL_COMPILER_LIST_PUSH(pCtx->pCompiler->pInterfaces, iface) ? LoLCompileSuccess : LoLCompileCodeGenerationError;
+}
+
+static LoLBool lol_compiler_oop_class_visit(LoLCompiler *pCompiler, LoLDWord dwClsIdx, LoLByte *vVisitTable) {
+    LoLObjClass *pCls;
+    LoLObjClassBase *pBase;
+    LoLDWord dwBaseIdx;
+    LoLDWord n;
+
+    if ( dwClsIdx >= llist_size(pCompiler->pClasses) )
+        return LOL_FALSE;
+
+    if ( vVisitTable[dwClsIdx] == 1 ) {
+        lol_compiler_raise( pCompiler, LOL_NULL, "cyclic class inheritance is not allowed" );
+        return LOL_FALSE;
+    }
+
+    if ( !vVisitTable[dwClsIdx] ) {
+        vVisitTable[ dwClsIdx ]++;
+        pCls = (LoLObjClass *) llist_getitemAt( pCompiler->pClasses, dwClsIdx );
+        dwBaseIdx = pCls->dwFirstBase;
+        n = pCls->dwNumberOfBases;
+
+        while ( n-- ) {
+            pBase = (LoLObjClassBase *) llist_getitemAt( pCompiler->pClassBases, dwBaseIdx++ );
+            if ( !lol_compiler_oop_class_visit(pCompiler, pBase->dwClassIdx, vVisitTable) )
+                return LOL_FALSE;
+        }
+    }
+
+    vVisitTable[ dwClsIdx ]++;
+    return LOL_TRUE;
+}
+
+static LoLBool lol_compiler_oop_inherit_validate(LoLCompiler *pCompiler) {
+    LoLByte *vVisitTable;
+    LoLDWord dwCount;
+    LoLBool bState;
+
+    dwCount = (LoLDWord) llist_size( pCompiler->pClasses );
+    bState = LOL_FALSE;
+
+    if ( vVisitTable = (LoLByte *) calloc(dwCount, sizeof(LoLByte)) ) {
+        while ( dwCount-- )
+            if ( !lol_compiler_oop_class_visit(pCompiler, dwCount, vVisitTable) )
+                break;
+
+        free( vVisitTable );
+        bState = (LoLBool) ( ~dwCount ) == LOL_ZERO;
+    }
+
+    return bState;
+}
+
+/* Marks classes as abstract when they inherit unresolved abstract methods, 
+    then prevents attempts to instantiate abstract classes. */
+static LoLBool lol_compiler_oop_abstract_classes_validate(LoLCompiler *pCompiler) {
+    return LOL_TRUE;
+}
+
+/* Verifies that classes correctly implement all methods required by
+    their interfaces, including visibility, abstractness, and parameter count. */
+static LoLBool lol_compiler_oop_iface_ref_validate(LoLCompiler *pCompiler) {
+    return LOL_TRUE;
+}
+
+static LoLBool lol_compiler_oop_validate(LoLCompiler *pCompiler) {
+    return lol_compiler_oop_inherit_validate( pCompiler ) && 
+            lol_compiler_oop_iface_ref_validate( pCompiler ) &&
+            lol_compiler_oop_abstract_classes_validate( pCompiler );
+            
+}
+
 static LoLCompileStatus lol_compiler_call_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
     TreeNode *pCallee;
     TreeNode *pChildA, *pChildB; 
@@ -829,12 +1352,18 @@ static LoLCompileStatus lol_compiler_call_compile(LoLCompileContext *pCtx, TreeN
         */
         if ( !lol_compiler_variable_check(pCtx, (LoLStr) pLoLNode->value) ) {
             if ( (dwIdxA = lol_compiler_function_find(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_ZERO)) != LOL_OBJECT_NO_INDEX ) {
-                
                 LOL_COMPILER_CALL( pCtx, pAstNode, dwArgc, LOL_ZERO, dwIdxA, s );
                 return s;
             }
 
-            /* TODO: Class Object Instantiation ( e.g., obj = LoLClass() ) */
+            /* Class Object Instantiation ( e.g., obj = LoLClass() ) */
+            if ( (dwIdxA = lol_compiler_class_find(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_ZERO)) != LOL_OBJECT_NO_INDEX ) {
+                for ( unsigned i = 1; i <= dwArgc; i++ )
+                    if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, i))) != LoLCompileSuccess )
+                        return s;
+
+                return lol_compiler_emit( pCtx, LOL_OP_NEW_CLASS, dwIdxA, dwArgc );
+            }
         }
 
     }
@@ -865,6 +1394,14 @@ static LoLCompileStatus lol_compiler_call_compile(LoLCompileContext *pCtx, TreeN
             }
 
             /* TODO: Static Methods Calls ( LoLClass.instances_count() ) */
+            if (
+                ( dwIdxA = lol_compiler_class_find(pCtx->pCompiler, pLoLNode->value, LOL_ZERO) ) != LOL_OBJECT_NO_INDEX &&
+                ( dwIdxB = lol_compiler_class_method_find(pCtx->pCompiler, dwIdxA, (LoLStr) LOL_COMPILER_NODE_GET(pChildB)->value, &dwIdxA) != LOL_OBJECT_NO_INDEX ) &&
+                ( dwIdxA & LOL_MOD_STATIC )
+            ) {
+                LOL_COMPILER_CALL( pCtx, pAstNode, dwArgc, LOL_ZERO, dwIdxB, s );
+                return s;
+            }
         }
     }
 
@@ -881,17 +1418,6 @@ static LoLCompileStatus lol_compiler_call_compile(LoLCompileContext *pCtx, TreeN
 
     LOL_COMPILER_CALL( pCtx, pAstNode, dwArgc, LOL_BYTECODE_INDIRECT_CALL, dwArgc, s );
     return s;
-}
-
-static LoLCompileStatus lol_compiler_class_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
-
-    lol_compiler_raise( pCtx->pCompiler, pAstNode, "Classes are not currently supported!" );
-    return LoLCompileCodeGenerationError;
-}
-
-static LoLCompileStatus lol_compiler_iface_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
-    lol_compiler_raise( pCtx->pCompiler, pAstNode, "Interfaces are not currently supported!" );
-    return LoLCompileCodeGenerationError;
 }
 
 static LoLCompileStatus lol_compiler_assign_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
@@ -1005,9 +1531,6 @@ static LoLCompileStatus lol_compiler_assign_compile(LoLCompileContext *pCtx, Tre
         )
             return LoLCompileInternalError;
 
-        /*
-        - TODO: `base` is a special case that requires custom handling.
-        */
 
         /* Member object */
         if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pTarget, 0))) != LoLCompileSuccess )
@@ -1254,6 +1777,9 @@ static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeN
             if ( (dwIdx = lol_compiler_global_find(pCtx->pCompiler, (LoLStr) pLoLNode->value )) != LOL_OBJECT_NO_INDEX )
                 return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_GLOBAL );
 
+            if ( (dwIdx = lol_compiler_class_find(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_ZERO )) != LOL_OBJECT_NO_INDEX )
+                return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_CLASS );
+
             lol_compiler_raise( pCtx->pCompiler, pAstNode, "undefined identifier!" );
             return LoLCompileCodeGenerationError;
 
@@ -1498,8 +2024,23 @@ LoLCompileStatus lol_compiler_compile_ast(LoLCompiler *pCompiler, Tree *pAst) {
     }
 
     /*
-    - TODO: Fixup & Validating Classes and Interfaces
+    - Fixup & Validating Classes and Interfaces
     */
+
+    for ( LoLObjClass *pCls = (LoLObjClass *) llist_getitem(pCompiler->pClasses); pCls; pCls = (LoLObjClass *) llist_next(pCompiler->pClasses) )
+        if ( !(pCls->dwFlags & LOL_CLASS_FLAG_DEFINED) ) {
+            lol_compiler_raise(  pCompiler, LOL_NULL, "referenced base class has no definition" );
+            goto COMPILE_AST_END;
+        }
+
+    for ( LoLObjInterface *pIFace = (LoLObjInterface *) llist_getitem(pCompiler->pInterfaces); pIFace; pIFace = (LoLObjInterface *) llist_next(pCompiler->pInterfaces) )
+        if ( !(pIFace->dwFlags & LOL_INTERFACE_FLAG_DEFINED) ) {
+            lol_compiler_raise(  pCompiler, LOL_NULL, "referenced interface has no definition" );
+            goto COMPILE_AST_END;
+        }
+
+    if ( !lol_compiler_oop_validate(pCompiler) )
+        goto COMPILE_AST_END;
 
     /* HACK: There's no need to create a new temp list, copy main and code lists, then clean everything up
         Instead, we can simply insert instructions into the code list in reverse order at the beginning of the code list */

@@ -1,25 +1,27 @@
+need lol
+
 iface NotificationChannel {
     define send(recipient, message)
 }
 
 class EmailChannel <- NotificationChannel {
     exposed define send(recipient, message) {
-        print("Sending email to " + recipient)
-        print(message)
+        lol.print("Sending email to " + recipient)
+        lol.print(message)
     }
 }
 
 class SMSChannel <- NotificationChannel {
     exposed define send(recipient, message) {
-        print("Sending SMS to " + recipient)
-        print(message)
+        lol.print("Sending SMS to " + recipient)
+        lol.print(message)
     }
 }
 
 class PushChannel <- NotificationChannel {
     exposed define send(recipient, message) {
-        print("Sending push notification to " + recipient)
-        print(message)
+        lol.print("Sending push notification to " + recipient)
+        lol.print(message)
     }
 }
 

@@ -1,3 +1,5 @@
+need lol
+
 iface FileSystemNode {
     define get_name()
     define get_size()
@@ -24,11 +26,11 @@ class File -> FileSystemNode {
     exposed define print_tree(depth) {
         prefix = ""
 
-        for (i in range(depth)) {
+        for (i in lol.range(depth)) {
             prefix = prefix + "  "
         }
 
-        print(prefix + "- " + this.name + " (" + this.size + " bytes)")
+        lol.print(prefix + "- " + this.name + " (" + this.size + " bytes)")
     }
 }
 
@@ -74,11 +76,11 @@ class Directory -> FileSystemNode {
     exposed define print_tree(depth) {
         prefix = ""
 
-        for (i in range(depth)) {
+        for (i in lol.range(depth)) {
             prefix = prefix + "  "
         }
 
-        print(prefix + "+ " + this.name + "/")
+        lol.print(prefix + "+ " + this.name + "/")
 
         for (child in this.children) {
             child.print_tree(depth + 1)
@@ -102,4 +104,4 @@ root.add(tests)
 root.add(File("README.md", 800))
 
 root.print_tree(0)
-print("Total size: " + root.get_size())
+lol.print("Total size: " + root.get_size())

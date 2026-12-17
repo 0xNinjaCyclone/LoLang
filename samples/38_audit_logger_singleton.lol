@@ -1,9 +1,11 @@
+need lol
+
 class AuditLogger {
     static hidden instance = nothing
     hidden entries = []
 
     hidden define init() {
-        print("Creating audit logger")
+        lol.print("Creating audit logger")
     }
 
     static exposed define get_instance() {
@@ -16,7 +18,7 @@ class AuditLogger {
 
     exposed define write(message) {
         this.entries.append(message)
-        print("[AUDIT] " + message)
+        lol.print("[AUDIT] " + message)
     }
 
     exposed define get_entries() {
@@ -34,5 +36,5 @@ logger_b = AuditLogger.get_instance()
 logger_a.write("User logged in")
 logger_b.write("Order #1001 created")
 
-print("Entries: " + logger_a.count())
-print(logger_a.get_entries())
+lol.print("Entries: " + logger_a.count())
+lol.print(logger_a.get_entries())

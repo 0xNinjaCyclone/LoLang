@@ -112,6 +112,8 @@ lol_opcode_name(LoLOpcode code)
         case LOL_OP_CALL:           return "CALL";
         case LOL_OP_RETURN:         return "RETURN";
 
+        case LOL_OP_NEW_CLASS:           return "NEW_CLASS";
+
         case LOL_OP_BUILD_LIST:     return "BUILD_LIST";
         case LOL_OP_BUILD_MAP:      return "BUILD_MAP";
 

@@ -1,22 +1,24 @@
+need lol
+
 iface PaymentProcessor {
     define pay(amount)
 }
 
 class CardProcessor <- PaymentProcessor {
     exposed define pay(amount) {
-        print("Charging card: " + amount)
+        lol.print("Charging card: " + amount)
     }
 }
 
 class WalletProcessor <- PaymentProcessor {
     exposed define pay(amount) {
-        print("Charging digital wallet: " + amount)
+        lol.print("Charging digital wallet: " + amount)
     }
 }
 
 class CashProcessor <- PaymentProcessor {
     exposed define pay(amount) {
-        print("Payment due in cash: " + amount)
+        lol.print("Payment due in cash: " + amount)
     }
 }
 
@@ -30,9 +32,9 @@ class Checkout {
     abstract define create_processor()
 
     exposed define complete(amount) {
-        print("Starting checkout")
+        lol.print("Starting checkout")
         this.processor.pay(amount)
-        print("Checkout completed")
+        lol.print("Checkout completed")
     }
 }
 

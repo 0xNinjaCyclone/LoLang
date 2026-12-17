@@ -1,3 +1,5 @@
+need lol
+
 class Report {
     exposed title = ""
     exposed author = ""
@@ -5,14 +7,14 @@ class Report {
     exposed footer = ""
 
     exposed define display() {
-        print("==============================")
-        print(this.title)
-        print("Author: " + this.author)
-        print("------------------------------")
-        print(this.content)
-        print("------------------------------")
-        print(this.footer)
-        print("==============================")
+        lol.print("==============================")
+        lol.print(this.title)
+        lol.print("Author: " + this.author)
+        lol.print("------------------------------")
+        lol.print(this.content)
+        lol.print("------------------------------")
+        lol.print(this.footer)
+        lol.print("==============================")
     }
 }
 

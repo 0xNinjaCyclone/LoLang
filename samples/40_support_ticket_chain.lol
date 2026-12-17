@@ -1,3 +1,5 @@
+need lol
+
 class SupportHandler {
     hidden next_handler = nothing
 
@@ -11,7 +13,7 @@ class SupportHandler {
             return this.next_handler.handle(ticket)
         }
 
-        print("No handler could resolve ticket: " + ticket.id)
+        lol.print("No handler could resolve ticket: " + ticket.id)
         return false
     }
 }
@@ -19,7 +21,7 @@ class SupportHandler {
 class FrontlineSupport -> SupportHandler {
     exposed define handle(ticket) {
         if (ticket.level eq "basic") {
-            print("Frontline support resolved: " + ticket.id)
+            lol.print("Frontline support resolved: " + ticket.id)
             return true
         }
 
@@ -30,7 +32,7 @@ class FrontlineSupport -> SupportHandler {
 class TechnicalSupport -> SupportHandler {
     exposed define handle(ticket) {
         if (ticket.level eq "technical") {
-            print("Technical support resolved: " + ticket.id)
+            lol.print("Technical support resolved: " + ticket.id)
             return true
         }
 
@@ -41,7 +43,7 @@ class TechnicalSupport -> SupportHandler {
 class ManagerSupport -> SupportHandler {
     exposed define handle(ticket) {
         if (ticket.level eq "management") {
-            print("Manager resolved: " + ticket.id)
+            lol.print("Manager resolved: " + ticket.id)
             return true
         }
 
@@ -56,10 +58,10 @@ manager = ManagerSupport()
 frontline.set_next(technical).set_next(manager)
 
 for (ticket in [
-    { id: "T-001", level: "basic" },
-    { id: "T-002", level: "technical" },
-    { id: "T-003", level: "management" },
-    { id: "T-004", level: "unknown" }
+    { "id": "T-001", "level": "basic" },
+    { "id": "T-002", "level": "technical" },
+    { "id": "T-003", "level": "management" },
+    { "id": "T-004", "level": "unknown" }
 ]) {
     frontline.handle(ticket)
 }

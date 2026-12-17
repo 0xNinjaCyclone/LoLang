@@ -22,6 +22,7 @@
  * IMPORTS
  * EXPORTS
  * SYMBOLS
+ * MODULES
  * CODE
  */
 
@@ -122,6 +123,7 @@ typedef enum {
     LOL_SECTION_IMPORTS,
     LOL_SECTION_EXPORTS,
     LOL_SECTION_SYMBOLS,
+    LOL_SECTION_MODULES,
     LOL_SECTION_CODE
 } LoLObjectSectionType;
 

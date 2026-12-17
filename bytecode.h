@@ -17,6 +17,7 @@ typedef enum {
     LOL_OP_SHL, LOL_OP_SHR, LOL_OP_IN,
     LOL_OP_JUMP, LOL_OP_JUMP_IF_NOT,
     LOL_OP_CALL, LOL_OP_RETURN,
+    LOL_OP_NEW_CLASS,
     LOL_OP_BUILD_LIST, LOL_OP_BUILD_MAP,
     LOL_OP_GET_INDEX, LOL_OP_SET_INDEX,
     LOL_OP_GET_MEMBER, LOL_OP_SET_MEMBER,
@@ -29,12 +30,13 @@ typedef enum {
     LOL_OPERAND_LOCAL    = 1u << 0,
     LOL_OPERAND_GLOBAL   = 1u << 1,
     LOL_OPERAND_IMPORT   = 1u << 2,
-    LOL_OPERAND_CONSTANT = 1u << 3
+    LOL_OPERAND_CONSTANT = 1u << 3,
+    LOL_OPERAND_CLASS    = 1u << 4
 } LoLOperandKind;
 
 typedef enum {
-    LOL_MODE_PREFIX  = 1u << 4,
-    LOL_MODE_POSTFIX = 1u << 5
+    LOL_MODE_PREFIX  = 1u << 5,
+    LOL_MODE_POSTFIX = 1u << 6
 } LoLOperationMode;
 
 #endif

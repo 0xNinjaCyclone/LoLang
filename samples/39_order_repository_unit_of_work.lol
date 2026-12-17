@@ -1,3 +1,5 @@
+need lol
+
 iface OrderRepository {
     define add(order)
     define find(order_id)
@@ -45,14 +47,14 @@ class UnitOfWork {
         this.pending = []
         this.committed = true
 
-        print("Transaction committed")
+        lol.print("Transaction committed")
     }
 
     exposed define rollback() {
         this.pending = []
         this.committed = false
 
-        print("Transaction rolled back")
+        lol.print("Transaction rolled back")
     }
 
     exposed define is_committed() {
@@ -69,10 +71,10 @@ class OrderService {
 
     exposed define create_order(order_id, customer, total) {
         order = {
-            id: order_id,
-            customer: customer,
-            total: total,
-            status: "created"
+            "id": order_id,
+            "customer": customer,
+            "total": total,
+            "status": "created"
         }
 
         this.unit_of_work.register_new(order)
@@ -89,6 +91,6 @@ service = OrderService(unit_of_work)
 service.create_order("ORD-1001", "Alice", 2500)
 service.create_order("ORD-1002", "Bob", 1800)
 
-print(repository.find("ORD-1001"))
-print(repository.all())
+lol.print(repository.find("ORD-1001"))
+lol.print(repository.all())
 

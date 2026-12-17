@@ -198,6 +198,16 @@ LoLBuffer *lol_object_build(LoLCompiler *pCompiler) {
         );
 
         LOL_OBJECT_SECTION_EMIT(
+            pObject, pCompiler->pModules, 
+            lol_section_append, 
+            sizeof(LoLObjModule), 
+            vDirs,
+            dwSections,
+            LOL_SECTION_MODULES, 
+            OBJECT_BUILD_FAIL
+        );
+
+        LOL_OBJECT_SECTION_EMIT(
             pObject, pCompiler->pCode, 
             lol_code_append, 
             LOL_BYTECODE_INSTRUCTION_SIZE, 
@@ -454,6 +464,158 @@ static LoLVoid lol_object_print_globals(LoLPtr pGlobals, LoLDWord dwCount, LoLDW
     }
 }
 
+static LoLVoid lol_object_print_classes(LoLPtr pClasses, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjClass *pCls;
+    LoLDWord dwIdx;
+
+    if ( n < 13 )
+        return;
+
+    pCls = (LoLObjClass *) pClasses;
+    dwIdx = LOL_ZERO;
+
+    while ( dwCount-- ) {
+        printf(
+            "%-*u %-*u 0x%-*x %-*u 0x%-*x %-*u %-*u %-*u %-*u %-*u %-*u %-*u %-*u\n",
+            p[0], dwIdx++,
+            p[1], pCls->dwSymIdx,
+            p[2], pCls->dwNameOff,
+            p[3], pCls->dwModuleIdx,
+            p[4], pCls->dwFlags,
+            p[5], pCls->dwFirstField,
+            p[6], pCls->dwNumberOfFields,
+            p[7], pCls->dwFirstMethod,
+            p[8], pCls->dwNumberOfMethods,
+            p[9], pCls->dwFirstBase,
+            p[10], pCls->dwNumberOfBases,
+            p[11], pCls->dwFirstInterface,
+            p[12], pCls->dwNumberOfInterfaces
+        );
+
+        pCls++;
+    }
+}
+
+static LoLVoid lol_object_print_class_fields(LoLPtr pCFields, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjClassField *pField;
+    LoLDWord dwIdx;
+
+    if ( n < 6 )
+        return;
+
+    pField = (LoLObjClassField *) pCFields;
+    dwIdx = LOL_ZERO;
+
+    while ( dwCount-- ) {
+        printf(
+            "%-*u %-*u 0x%-*x 0x%-*x %-*u %-*u\n",
+            p[0], dwIdx++,
+            p[1], pField->dwOwnerClassIdx,
+            p[2], pField->dwNameOff,
+            p[3], pField->dwFlags,
+            p[4], pField->dwTypeIdx,
+            p[5], pField->dwInitializerIdx
+        );
+
+        pField++;
+    }
+}
+
+static LoLVoid lol_object_print_class_methods(LoLPtr pCMethods, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjClassMethod *pMethod;
+    LoLDWord dwIdx;
+
+    if ( n < 5 )
+        return;
+
+    pMethod = (LoLObjClassMethod *) pCMethods;
+    dwIdx = LOL_ZERO;
+
+    while ( dwCount-- ) {
+        printf(
+            "%-*u %-*u 0x%-*x %-*u 0x%-*x\n",
+            p[0], dwIdx++,
+            p[1], pMethod->dwOwnerClassIdx,
+            p[2], pMethod->dwNameOff,
+            p[3], pMethod->dwFuncIdx,
+            p[4], pMethod->dwFlags
+        );
+
+        pMethod++;
+    }
+}
+
+static LoLVoid lol_object_print_class_bases(LoLPtr pCBases, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjClassBase *pBase;
+    
+    if ( n ) {
+        pBase = (LoLObjClassBase *) pCBases;
+
+        while ( dwCount-- ) {
+            printf( "%-*u\n", p[0], pBase->dwClassIdx );
+            pBase++;
+        }
+    }
+}
+
+static LoLVoid lol_object_print_ifaces(LoLPtr pIFaces, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjInterface *pIFace;
+
+    if ( n < 5 )
+        return;
+
+    pIFace = (LoLObjInterface *) pIFaces;
+
+    while ( dwCount-- ) {
+        printf(
+            "%-*u 0x%-*x 0x%-*x %-*u %-*u\n",
+            p[0], pIFace->dwSymIdx,
+            p[1], pIFace->dwNameOff,
+            p[2], pIFace->dwFlags,
+            p[3], pIFace->dwFirstMethod,
+            p[4], pIFace->dwNumberOfMethods
+        );
+
+        pIFace++;
+    }
+}
+
+static LoLVoid lol_object_print_iface_methods(LoLPtr pIFMethods, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjInterfaceMethod *pIFMethod;
+    LoLDWord dwIdx = LOL_ZERO;
+
+    if ( n < 4 )
+        return;
+
+    pIFMethod = (LoLObjInterfaceMethod *) pIFMethods;
+
+    while ( dwCount-- ) {
+        printf(
+            "%-*u 0x%-*x 0x%-*x %-*u\n",
+            p[0], dwIdx++,
+            p[1], pIFMethod->dwNameOff,
+            p[2], pIFMethod->dwFlags,
+            p[3], pIFMethod->wParameterCount
+        );
+
+        pIFMethod++;
+    }
+}
+
+static LoLVoid lol_object_print_class_ifaces(LoLPtr pCIFaces, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjClassInterface *pClsIFace;
+
+    if ( n ) {
+        pClsIFace = (LoLObjClassInterface *) pCIFaces;
+
+        while ( dwCount-- ) {
+            printf( "%-*u\n", p[0], pClsIFace->dwInterfaceIdx );
+            pClsIFace++;
+        }
+    }
+        
+}
+
 static LoLCStr lol_object_sym_name(LoLSymbolType type)
 {
     switch ( type ) {
@@ -533,6 +695,26 @@ static LoLVoid lol_object_print_symbols(LoLPtr pSymbols, LoLDWord dwCount, LoLDW
         );
 
         pSym++;
+    }
+}
+
+static LoLVoid lol_object_print_modules(LoLPtr pModules, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
+    LoLObjModule *pModule;
+
+    if ( n < 3 )
+        return;
+
+    pModule = (LoLObjModule *) pModules;
+
+    while ( dwCount-- ) {
+        printf(
+            "%-*u 0x%-*x 0x%-*x\n",
+            p[0], pModule->dwIdx,
+            p[1], pModule->dwNameOff,
+            p[2], pModule->dwFlags
+        );
+
+        pModule++;
     }
 }
 
@@ -642,13 +824,60 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
             break;
 
         case LOL_SECTION_CLASSES:
+            puts( ".CLASSES" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_classes,
+                13, "Idx", "SymIdx", "NameOff", "ModuleIdx", "Flags", "FField", "NFields", 
+                "FMethod", "NMethods", "FBase", "NBases", "FInterface", "NInterfaces" 
+            );
+            break;
+
         case LOL_SECTION_CLASS_FIELDS:
+            puts( ".CLASS_FIELDS" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_fields,
+                6, "Idx", "OwnerClassIdx", "NameOff", "Flags", "TypeIdx", "InitializerIdx" 
+            );
+            break;
+
         case LOL_SECTION_CLASS_METHODS:
+            puts( ".CLASS_METHODS" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_methods,
+                5, "Idx", "OwnerClassIdx", "NameOff", "FuncIdx", "Flags" 
+            );
+            break;
+
         case LOL_SECTION_CLASS_BASES:
+            puts( ".CLASS_BASES" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_bases,
+                1, "ClassIdx"
+            );
+            break;
+
         case LOL_SECTION_INTERFACES:
+            puts( ".INTERFACES" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_ifaces,
+                5, "SymIdx", "NameOff", "Flags", "FirstMethod", "NumberOfMethods" 
+            );
+            break;
+
         case LOL_SECTION_INTERFACE_METHODS:
+            puts( ".INTERFACE_METHODS" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_iface_methods,
+                4, "Idx",  "NameOff", "Flags", "ParameterCount" 
+            );
+            break;
+
         case LOL_SECTION_CLASS_INTERFACES:
-            puts( "OOP IS NOT CURRENTLY SUPPORTED!" );
+            puts( ".CLASS_INTERFACES" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_ifaces,
+                1, "InterfaceIdx"
+            );
             break;
 
         case LOL_SECTION_IMPORTS:
@@ -672,6 +901,14 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
             lol_object_print_table(
                 (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_symbols,
                 7, "SymIdx", "NameOff", "Type    ", "Visibility", "Flags", "DefIdx", "ModuleIdx" 
+            );
+            break;
+        
+        case LOL_SECTION_MODULES:
+            puts( ".MODULES" );
+            lol_object_print_table(
+                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_modules,
+                3, "Idx", "NameOff", "Flags"
             );
             break;
 

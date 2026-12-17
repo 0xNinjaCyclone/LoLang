@@ -1,20 +1,22 @@
+need lol
+
 iface InventoryObserver {
     define on_stock_changed(product, old_quantity, new_quantity)
 }
 
 class EmailInventoryObserver <- InventoryObserver {
     exposed define on_stock_changed(product, old_quantity, new_quantity) {
-        print("Email alert: " + product)
-        print("Old quantity: " + old_quantity)
-        print("New quantity: " + new_quantity)
+        lol.print("Email alert: " + product)
+        lol.print("Old quantity: " + old_quantity)
+        lol.print("New quantity: " + new_quantity)
     }
 }
 
 class AuditInventoryObserver <- InventoryObserver {
     exposed define on_stock_changed(product, old_quantity, new_quantity) {
-        print("AUDIT: inventory changed")
-        print(product)
-        print(old_quantity + " -> " + new_quantity)
+        lol.print("AUDIT: inventory changed")
+        lol.print(product)
+        lol.print(old_quantity + " -> " + new_quantity)
     }
 }
 

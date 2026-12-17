@@ -1,3 +1,5 @@
+need lol
+
 iface Catalog {
     define find_product(product_id)
 }
@@ -23,28 +25,28 @@ class MemoryCache <- Cache {
     }
 }
 
-class LocalCatalog {
+class LocalCatalog <- Catalog {
     hidden products = {}
 
     define init() {
         this.products["P-100"] = {
-            name: "Keyboard",
-            price: 1200
+            "name": "Keyboard",
+            "price": 1200
         }
 
         this.products["P-200"] = {
-            name: "Mouse",
-            price: 450
+            "name": "Mouse",
+            "price": 450
         }
 
         this.products["P-300"] = {
-            name: "Monitor",
-            price: 5200
+            "name": "Monitor",
+            "price": 5200
         }
     }
 
     exposed define find_product(product_id) {
-        print("Loading product from catalog")
+        lol.print("Loading product from catalog")
 
         if (product_id in this.products) {
             return this.products[product_id]
@@ -56,7 +58,7 @@ class LocalCatalog {
 
 class CatalogLogger {
     exposed define log(message) {
-        print("[CATALOG] " + message)
+        lol.print("[CATALOG] " + message)
     }
 }
 
@@ -95,6 +97,6 @@ first = catalog.find_product("P-100")
 second = catalog.find_product("P-100")
 third = catalog.find_product("P-200")
 
-print(first)
-print(second)
-print(third)
+lol.print(first)
+lol.print(second)
+lol.print(third)
