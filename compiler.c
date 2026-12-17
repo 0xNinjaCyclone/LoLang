@@ -246,7 +246,8 @@ static LoLDWord lol_compiler_constant_add(LoLCompiler *pCompiler, LoLConstantTyp
 
         pConst->dwType = (LoLDWord) type;
         pConst->dwLen = dwLen;
-        memcpy( pConst->payload, pPayload, pConst->dwLen );
+        if ( pConst->dwLen )
+            memcpy( pConst->payload, pPayload, pConst->dwLen );
         dwIdx = llist_size( pCompiler->pConstants );
         if ( !LOL_COMPILER_LIST_PUSH(pCompiler->pConstants, pConst) ) {
             free( pConst );
@@ -388,7 +389,8 @@ static LoLDWord lol_compiler_module_add(LoLCompiler *pCompiler, LoLStr szModule)
         import.dwType = LOL_SYMBOL_MODULE;
         import.dwFlags = module.dwIdx;
         if ( !LOL_COMPILER_LIST_PUSH(pCompiler->pImports, import) ) {
-            /* Failed to push an imported module!! */
+            lol_compiler_raise( pCompiler, LOL_NULL, "Failed to track an imported module!!" );
+            return LOL_OBJECT_NO_INDEX;
         }
     }
 
@@ -768,6 +770,7 @@ static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, T
     pFunc->dwParameterCount = dwArity;
     pFunc->dwFirstParam = dwIdx;
     pFunc->wArity = (LoLWord) pFunc->dwParameterCount;
+    dwIdx = llist_size( ctx.pCode );
 
     if ( lol_compiler_node_compile(&ctx, pBody) != LoLCompileSuccess )
         goto FUNC_FAIL;
@@ -775,7 +778,9 @@ static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, T
     /* Implicitly emit a return instruction if the function doesn't explicitly end with one. (Sorry for this shitty code) */
     if (
         (
-            !llist_size( ctx.pCode ) || 
+            !llist_size( ctx.pCode ) ||
+            /* An empty function after a returning one fools this implicit return logic and will make the VM f*ck up the next function. */
+            dwIdx == llist_size( ctx.pCode ) ||  
             LOL_COMPILER_INST_AT( (&ctx), llist_size(ctx.pCode) - 1 )->code != LOL_OP_RETURN
         ) &&
             (
@@ -1116,6 +1121,7 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
     pFunc->dwParameterCount = dwArity;
     pFunc->dwFirstParam = dwIdx;
     pFunc->wArity = (LoLWord) pFunc->dwParameterCount;
+    dwIdx = llist_size( ctx.pCode );
 
     if ( lol_compiler_node_compile(&ctx, pBody) != LoLCompileSuccess )
         goto METHOD_FAIL;
@@ -1124,11 +1130,13 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
     if (
         (
             !llist_size( ctx.pCode ) || 
+            dwIdx == llist_size( ctx.pCode ) ||
             LOL_COMPILER_INST_AT( (&ctx), llist_size(ctx.pCode) - 1 )->code != LOL_OP_RETURN
         ) &&
             (
-                ( dwIdx = lol_compiler_constant_add(ctx.pCompiler, LOL_CONST_NOTHING, LOL_NULL, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ||
-                lol_compiler_emit( &ctx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_CONSTANT ) != LoLCompileSuccess ||
+                /* Return `this` object if the method has no return */
+                ( dwIdx = lol_compiler_local_find(&ctx, "this") ) == LOL_OBJECT_NO_INDEX ||
+                lol_compiler_emit( &ctx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_LOCAL ) != LoLCompileSuccess ||
                 lol_compiler_emit( &ctx, LOL_OP_RETURN, LOL_ZERO, LOL_ZERO ) != LoLCompileSuccess
             )
     )
@@ -1873,7 +1881,7 @@ static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeN
     }
 }
 
-static LoLVoid lol_compiler_reinit(LoLCompiler *pCompiler, LoLCompilerFlags flags) {
+static LoLBool lol_compiler_reinit(LoLCompiler *pCompiler, LoLCompilerFlags flags) {
     pCompiler->szSrcFile = LOL_NULL;
     pCompiler->pAst = LOL_NULL;
     pCompiler->bOwnsAst = LOL_FALSE;
@@ -1899,13 +1907,15 @@ static LoLVoid lol_compiler_reinit(LoLCompiler *pCompiler, LoLCompilerFlags flag
 
     pCompiler->flags = flags;
     pCompiler->bHasErr = LOL_FALSE;
+    return LOL_TRUE;
 }
 
 LoLCompiler *lol_compiler_new(LoLCompilerFlags flags) {
     LoLCompiler *pCompiler;
 
     if ( pCompiler = (LoLCompiler *) malloc(sizeof(LoLCompiler)) )
-        lol_compiler_reinit( pCompiler, flags );
+        if ( !lol_compiler_reinit(pCompiler, flags) )
+            lol_compiler_done( &pCompiler );
 
     return pCompiler;
 }
@@ -2056,6 +2066,9 @@ COMPILE_AST_END:
 }
 
 LoLVoid lol_compiler_done(LoLCompiler **ppCompiler) {
+
+    if ( !ppCompiler || !(*ppCompiler) )
+        return;
 
     LOL_COMPILER_LIST_DONE( (*ppCompiler)->pCode );
     LOL_COMPILER_LIST_DONE( (*ppCompiler)->pMainCode );

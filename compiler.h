@@ -8,7 +8,7 @@
 #define LOL_COMPILER_LIST_NEW(x) \
     do { \
         if ( !(x = llist_init()) ) \
-            return; \
+            return LOL_FALSE; \
     } while ( LOL_ZERO )
 
 #define LOL_COMPILER_LIST_DONE(x) \

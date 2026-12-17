@@ -6,7 +6,7 @@ iface FileSystemNode {
     define print_tree(depth)
 }
 
-class File -> FileSystemNode {
+class File <- FileSystemNode {
     hidden name = ""
     hidden size = 0
 
@@ -34,7 +34,7 @@ class File -> FileSystemNode {
     }
 }
 
-class Directory -> FileSystemNode {
+class Directory <- FileSystemNode {
     hidden name = ""
     hidden children = []
 

@@ -31,22 +31,18 @@ class ReportBuilder {
 
     exposed define set_title(title) {
         this.report.title = title
-        return this
     }
 
     exposed define set_author(author) {
         this.report.author = author
-        return this
     }
 
     exposed define set_content(content) {
         this.report.content = content
-        return this
     }
 
     exposed define set_footer(footer) {
         this.report.footer = footer
-        return this
     }
 
     exposed define build() {
