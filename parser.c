@@ -899,7 +899,9 @@ LoLNode *lol_parser_newnode(LoLToken *pTok, LoLNodeKind kind, LoLOpKind op_kind)
         
         case TOK_TRUE:
         case TOK_FALSE:
-            pNode->value = (LoLValue) lol_memdup( (LoLBytes) pTok->value, sizeof(LoLByte) );
+            pNode->value = (LoLValue) malloc( sizeof(LoLByte) );
+            if ( pNode->value )
+                *( (LoLBool *) pNode->value ) = ( *(LoLByte *) pTok->value ) != LOL_ZERO;
             break;
 
         default:

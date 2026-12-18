@@ -33,8 +33,16 @@
 #define LOL_OBJECT_NO_INDEX UINT32_MAX
 #define LOL_OBJECT_SECTIONS_COUNT_MAX 16u
 
+#define LOL_OBJECT_ALIGNMENT 8u
+
+#define LOL_OBJECT_ALIGN_UP(value, alignment) \
+    ( ((value) + ((alignment) - 1)) & ~((alignment) - 1) )
+
 #define LOL_OBJECT_SECTION_EMIT(pBuf, pList, fnAppend, dwSize, vDirs, dwCount, sec_type, lblOnFail) \
     if ( !llist_empty(pList) ) { \
+        if ( !lol_object_pad(pBuf, LOL_OBJECT_ALIGN_UP(lol_buffer_size(pBuf), LOL_OBJECT_ALIGNMENT) - lol_buffer_size(pBuf)) ) { \
+            goto lblOnFail; \
+        } \
         vDirs[ dwCount ].dwType = (LoLDWord) sec_type; \
         vDirs[ dwCount ].dwOff = (LoLDWord) lol_buffer_size( pBuf ); \
         vDirs[ dwCount ].dwNumberOfRecords = (LoLDWord) llist_size( pList ); \

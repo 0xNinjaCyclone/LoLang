@@ -1,12 +1,21 @@
 
 #include "lolang.h"
 
+static inline LoLBool lol_object_pad(LoLBuffer *pBuf, LoLQWord qwPad)
+{
+    LoLByte zeros[LOL_OBJECT_ALIGNMENT] = { 0 };
+    if ( qwPad > LOL_OBJECT_ALIGNMENT )
+        return LOL_FALSE;
+    return ( qwPad ) ? lol_buffer_append( pBuf, zeros, qwPad ) : LOL_TRUE;
+}
+
 static LoLBool lol_section_append(LoLBuffer *pBuf, LoLBytes pData, LoLQWord qwSize, LoLQWord *qwpSize) {
     return lol_buffer_append( pBuf, pData, qwSize );
 }
 
 static LoLBool lol_section_constants_append(LoLBuffer *pBuf, LoLBytes pData, LoLQWord qwSize, LoLQWord *qwpSize) {
     LoLObjConstant *pConst;
+    LoLQWord qwPad;
     
     qwSize = sizeof( LoLObjConstant );
     pConst = *(LoLObjConstant **) pData;
@@ -14,10 +23,20 @@ static LoLBool lol_section_constants_append(LoLBuffer *pBuf, LoLBytes pData, LoL
     if ( !lol_buffer_append(pBuf, (LoLBytes) pConst, qwSize) )
         return LOL_FALSE;
     
-    if ( !lol_buffer_append(pBuf, (LoLBytes)((LoLQWord) pConst + qwSize), pConst->dwLen) )
+    if ( !lol_buffer_append(pBuf, (LoLBytes) pConst->payload, pConst->dwLen) )
         return LOL_FALSE;
 
-    ( *qwpSize ) += pConst->dwLen;
+
+    /* Record Size */
+    qwSize += pConst->dwLen;
+
+    /* Align the next constant to 8 bytes. */
+    qwPad = LOL_OBJECT_ALIGN_UP( qwSize, LOL_OBJECT_ALIGNMENT ) - qwSize;
+
+    if ( !lol_object_pad(pBuf, qwPad) ) 
+        return LOL_FALSE;
+
+    ( *qwpSize ) += pConst->dwLen + qwPad;
     return LOL_TRUE;
 }
 
@@ -253,6 +272,11 @@ LoLBool lol_object_check(LoLBuffer *pObjCode) {
     LoLDWord dwValueB;
     LoLDWord dwValueC;
     LoLDWord dwValueD;
+    LoLDWord dwValueE;
+    LoLDWord dwValueF;
+
+    if ( !pObjCode || !pObjCode->p || lol_buffer_size(pObjCode) < sizeof(LoLObjHeaders) )
+        return LOL_FALSE;
 
     qwPtr = (LoLQWord) pObjCode->p;
 
@@ -268,11 +292,17 @@ LoLBool lol_object_check(LoLBuffer *pObjCode) {
     )
         return LOL_FALSE;
 
+    dwValueE = LOL_ZERO;
     dwValueC = LOL_ZERO;
     dwValueB = ( (LoLObjHeaders *) qwPtr )->dwHdrSize;
     qwPtr += sizeof( LoLObjHeaders );
 
     while ( dwValueA-- ) {
+        dwValueF = 1u << ( ((LoLObjectSectionDirectory *) qwPtr)->dwType - 1 );
+        if ( dwValueE & dwValueF )
+            return LOL_FALSE;
+        dwValueE |= dwValueF;
+
         if ( ((LoLObjectSectionDirectory *) qwPtr)->dwType > (LoLQWord) LOL_SECTION_CODE )
             return LOL_FALSE;
 
@@ -284,11 +314,18 @@ LoLBool lol_object_check(LoLBuffer *pObjCode) {
             dwValueD = ( (LoLObjectSectionDirectory *) qwPtr )->dwNumberOfRecords;
         }
 
-        dwValueB += (LoLDWord)( (LoLObjectSectionDirectory *) qwPtr )->qwSize;
+        dwValueB += LOL_OBJECT_ALIGN_UP(
+            (LoLDWord)( (LoLObjectSectionDirectory *) qwPtr )->qwSize,
+            LOL_OBJECT_ALIGNMENT
+        );
+
         qwPtr += sizeof( LoLObjectSectionDirectory );
     }
 
     if ( dwValueC ) {
+        if ( (LoLQWord) dwValueD * LOL_BYTECODE_INSTRUCTION_SIZE > lol_buffer_size(pObjCode) - dwValueC )
+            return LOL_FALSE;
+
         qwPtr = (LoLQWord) pObjCode->p + dwValueC;
 
         while ( dwValueD-- ) {
@@ -391,7 +428,7 @@ static LoLVoid lol_object_print_constants(LoLPtr pConstants, LoLDWord dwCount, L
             printf( "%-*s %-*u %-*llu\n", p[0], "Integer", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], *(LoLQWord *)((LoLObjConstant *) qwPtr)->payload );
             break;
         case LOL_CONST_FLOAT:
-            printf( "%-*s %-*u %-*2f\n", p[0], "Float", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], *(LoLFloat *)((LoLObjConstant *) qwPtr)->payload );
+            printf( "%-*s %-*u %-*.*f\n", p[0], "Float", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], 2, *(LoLFloat *)((LoLObjConstant *) qwPtr)->payload );
             break;
         case LOL_CONST_STRING:
             printf( "%-*s %-*u %-*s\n", p[0], "String", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], (LoLStr)((LoLObjConstant *) qwPtr)->payload );
@@ -413,7 +450,10 @@ static LoLVoid lol_object_print_constants(LoLPtr pConstants, LoLDWord dwCount, L
             break;
         }
 
-        qwPtr += sizeof( LoLObjConstant ) + ( (LoLObjConstant *) qwPtr )->dwLen;
+        qwPtr += LOL_OBJECT_ALIGN_UP(
+            sizeof( LoLObjConstant ) + ( (LoLObjConstant *) qwPtr )->dwLen,
+            LOL_OBJECT_ALIGNMENT
+        );
     }
 }
 
