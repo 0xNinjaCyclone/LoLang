@@ -236,27 +236,29 @@ static LoLToken *lol_lexer_number(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwP
     /* Support for different numeral systems */
     if ( LEXER_CANREAD(pLexer) && LEXER_READ(pLexer) == '0' ) {
         lol_lexer_walk( pLexer );
-        c = LEXER_READ( pLexer );
-        if ( isalpha((unsigned char)c) ) {
-            lol_lexer_walk( pLexer );
-            switch( c ) {
-            case 'b':
-            case 'B':
-                nBase = 2;
-                break;
+        if ( LEXER_CANREAD(pLexer) ) {
+            c = LEXER_READ( pLexer );
+            if ( isalpha((unsigned char)c) ) {
+                lol_lexer_walk( pLexer );
+                switch( c ) {
+                case 'b':
+                case 'B':
+                    nBase = 2;
+                    break;
 
-            case 'x':
-            case 'X':
-                nBase = 16;
-                break;
+                case 'x':
+                case 'X':
+                    nBase = 16;
+                    break;
 
-            default:
-                return lol_lexer_err( pLexer, "Invalid Number System!", dwLine, qwPos );
+                default:
+                    return lol_lexer_err( pLexer, "Invalid Number System!", dwLine, qwPos );
+                }
             }
-        }
 
-        else /* Octal starts with 0 in LoLang just like in C */
-            nBase = 8;
+            else /* Octal starts with 0 in LoLang just like in C */
+                nBase = 8;
+        }
     }
 
     szPtr = pLexer->sBuff;
@@ -288,6 +290,8 @@ static LoLToken *lol_lexer_number(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwP
 
     else 
         *( (LoLQWord *) value ) = strtoull( szNum, LOL_NULL, nBase );
+
+    free( szNum );
         
     return lol_lexer_mktok( pLexer, bFloat ? TOK_FLOAT : TOK_INT, (LoLValue) value, dwLine, qwPos );
 }

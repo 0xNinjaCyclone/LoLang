@@ -855,6 +855,8 @@ Tree *lol_parser_launch(LoLParser *pParser) {
 
     pLoLNode = lol_parser_newnode( pParser->pCur, N_PROGRAM, OP_NOTHING );
     pLoLNode->dwLine = pLoLNode->qwPos = 0;
+    if ( pLoLNode->value )
+        free( pLoLNode->value );
     pLoLNode->value = lol_strdup( "LoLProgram", 10 );
     pNode = tree_insert( pLoLAst, LOL_NULL, &pLoLNode );
 

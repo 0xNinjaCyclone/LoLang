@@ -1401,7 +1401,7 @@ static LoLCompileStatus lol_compiler_call_compile(LoLCompileContext *pCtx, TreeN
                 return s;
             }
 
-            /* TODO: Static Methods Calls ( LoLClass.instances_count() ) */
+            /* Static Methods Calls ( LoLClass.instances_count() ) */
             if (
                 ( dwIdxA = lol_compiler_class_find(pCtx->pCompiler, pLoLNode->value, LOL_ZERO) ) != LOL_OBJECT_NO_INDEX &&
                 ( dwIdxB = lol_compiler_class_method_find(pCtx->pCompiler, dwIdxA, (LoLStr) LOL_COMPILER_NODE_GET(pChildB)->value, &dwIdxA) != LOL_OBJECT_NO_INDEX ) &&
@@ -2069,6 +2069,20 @@ LoLVoid lol_compiler_done(LoLCompiler **ppCompiler) {
 
     if ( !ppCompiler || !(*ppCompiler) )
         return;
+
+    for (
+        LoLObjConstant **p = (LoLObjConstant **) llist_getitem( (*ppCompiler)->pConstants );
+        p;
+        p = (LoLObjConstant **) llist_next( (*ppCompiler)->pConstants )
+    )
+        free( *p );
+
+    for (
+        LoLStr *s = (LoLStr *) llist_getitem( (*ppCompiler)->pStrings );
+        s;
+        s = (LoLStr *) llist_next( (*ppCompiler)->pStrings )
+    )
+        free( *s );
 
     LOL_COMPILER_LIST_DONE( (*ppCompiler)->pCode );
     LOL_COMPILER_LIST_DONE( (*ppCompiler)->pMainCode );

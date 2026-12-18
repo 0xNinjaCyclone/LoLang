@@ -45,8 +45,6 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
     if ( t == TOK_TRUE || t == TOK_FALSE ) {
         PARSER_NEXT( pParser );
         pLoLNode = lol_parser_newnode( pParser->pPrev, N_LIT_BOOL, OP_NOTHING );
-        pLoLNode->value = malloc( sizeof(LoLBool) );
-        *( (LoLBool *) pLoLNode->value ) = ( t == TOK_TRUE );
         pNode = tree_node_create( pLoLAst, &pLoLNode );
         return pNode;
     }
