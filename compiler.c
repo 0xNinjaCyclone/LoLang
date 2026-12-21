@@ -820,7 +820,7 @@ static LoLDWord lol_compiler_class_find(LoLCompiler *pCompiler, LoLStr szClsName
     return LOL_OBJECT_NO_INDEX;
 }
 
-static LoLDWord lol_compiler_class_add(LoLCompiler *pCompiler, TreeNode *pAstNode) {
+static LoLDWord lol_compiler_class_add(LoLCompiler *pCompiler, TreeNode *pAstNode, LoLDWord dwModuleIdx) {
     LoLNode *pLoLNode;
     LoLObjClass cls;
     LoLDWord dwIdx;
@@ -828,13 +828,13 @@ static LoLDWord lol_compiler_class_add(LoLCompiler *pCompiler, TreeNode *pAstNod
     if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
         return LOL_OBJECT_NO_INDEX;
 
-    if ( (dwIdx = lol_compiler_symbol_add(pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_CLASS, (LoLDWord) llist_size(pCompiler->pClasses), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+    if ( (dwIdx = lol_compiler_symbol_add(pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_CLASS, (LoLDWord) llist_size(pCompiler->pClasses), dwModuleIdx, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
         return LOL_OBJECT_NO_INDEX;
 
     memset( &cls, LOL_ZERO, sizeof(LoLObjClass) );
     cls.dwSymIdx = dwIdx;
     cls.dwNameOff = lol_compiler_str_intern( pCompiler, (LoLStr) pLoLNode->value );
-    cls.dwModuleIdx = LOL_ZERO;
+    cls.dwModuleIdx = dwModuleIdx;
     cls.dwFirstField = (LoLDWord) llist_size( pCompiler->pClassFields );
     cls.dwFirstMethod = (LoLDWord) llist_size( pCompiler->pClassMethods );
     cls.dwFirstBase = (LoLDWord) llist_size( pCompiler->pClassBases );
@@ -860,15 +860,57 @@ static LoLDWord lol_compiler_class_add(LoLCompiler *pCompiler, TreeNode *pAstNod
 
 static LoLCompileStatus lol_compiler_class_base_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
     LoLNode *pLoLNode;
+    LoLNode *pModuleNode;
+    TreeNode *pTreeNode;
+    LoLObjImport *pImport;
     LoLObjClassBase base;
+    LoLDWord dwModuleIdx;
     LoLDWord dwSymIdx;
     LoLDWord dwIdx;
 
     if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
         return LoLCompileInternalError;
 
-    if ( (dwSymIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_CLASS, (LoLDWord) llist_size(pCtx->pCompiler->pClasses), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
-        return LoLCompileInternalError;
+    pTreeNode = LOL_COMPILER_NODE_CHILD_AT( pAstNode, LOL_ZERO );
+
+    /* A variable/global cannot be used as a local base class */
+    if (
+        !pTreeNode &&
+        lol_compiler_global_find(
+            pCtx->pCompiler,
+            (LoLStr) pLoLNode->value
+        ) != LOL_OBJECT_NO_INDEX
+    ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "base class reference names a global variable, not a class" );
+        return LoLCompileCodeGenerationError;
+    }
+
+    dwModuleIdx = LOL_ZERO;
+
+    if ( pTreeNode ) { /* External base class. */
+        pLoLNode = LOL_COMPILER_NODE_GET( pTreeNode );
+
+        if ( !pLoLNode || pLoLNode->kind != N_PATH )
+            return LoLCompileParsingError;
+
+        if ( (dwModuleIdx = lol_compiler_module_find(pCtx->pCompiler, (LoLStr) pLoLNode->value)) == LOL_OBJECT_NO_INDEX ) {
+            lol_compiler_raise( pCtx->pCompiler, pAstNode, "unknown imported module in base-class reference" );
+            return LoLCompileCodeGenerationError;
+        }
+
+        if (
+            ( dwIdx = lol_compiler_import_add(pCtx->pCompiler, (LoLStr) LOL_COMPILER_NODE_GET(pAstNode)->value, LOL_SYMBOL_CLASS, dwModuleIdx ) ) == LOL_OBJECT_NO_INDEX ||
+            !( pImport = (LoLObjImport *) llist_getitemAt(pCtx->pCompiler->pImports, dwIdx) )
+        )
+            return LoLCompileInternalError;
+
+        dwSymIdx = pImport->dwSymIdx;
+    }
+
+    else {
+        if ( (dwSymIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_CLASS, (LoLDWord) llist_size(pCtx->pCompiler->pClasses), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+            return LoLCompileInternalError;
+    }
 
     dwIdx = LOL_OBJECT_NO_INDEX;
 
@@ -879,7 +921,7 @@ static LoLCompileStatus lol_compiler_class_base_compile(LoLCompileContext *pCtx,
         }
 
     if ( dwIdx == LOL_OBJECT_NO_INDEX ) 
-        if ( (dwIdx = lol_compiler_class_add(pCtx->pCompiler, pAstNode)) == LOL_OBJECT_NO_INDEX )
+        if ( (dwIdx = lol_compiler_class_add(pCtx->pCompiler, pAstNode, dwModuleIdx)) == LOL_OBJECT_NO_INDEX )
             return LoLCompileInternalError;
 
     base.dwClassIdx = dwIdx;
@@ -888,16 +930,66 @@ static LoLCompileStatus lol_compiler_class_base_compile(LoLCompileContext *pCtx,
 
 static LoLCompileStatus lol_compiler_class_ifaceref_compile(LoLCompileContext *pCtx, TreeNode *pAstNode) {
     LoLNode *pLoLNode;
+    LoLNode *pModuleNode;
+    TreeNode *pTreeNode;
+    LoLObjImport *pImport;
     LoLObjInterface iface;
     LoLObjClassInterface ref;
     LoLDWord dwSymIdx;
+    LoLDWord dwModuleIdx;
     LoLDWord dwIdx;
 
     if ( !pAstNode || !(pLoLNode = LOL_COMPILER_NODE_GET(pAstNode)) )
         return LoLCompileInternalError;
 
-    if ( (dwSymIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_INTERFACE, (LoLDWord) llist_size(pCtx->pCompiler->pInterfaces), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
-        return LoLCompileInternalError;
+    pTreeNode = LOL_COMPILER_NODE_CHILD_AT( pAstNode, LOL_ZERO );
+
+    /* Reject a global variable used as a local interface. */
+    if (
+        !pTreeNode &&
+        lol_compiler_global_find(
+            pCtx->pCompiler,
+            (LoLStr)pLoLNode->value
+        ) != LOL_OBJECT_NO_INDEX
+    ) {
+        lol_compiler_raise( pCtx->pCompiler, pAstNode, "interface reference names a global variable, not an interface" );
+        return LoLCompileCodeGenerationError;
+    }
+
+    dwModuleIdx = LOL_ZERO;
+
+    if ( pTreeNode ) {
+        pModuleNode = LOL_COMPILER_NODE_GET( pTreeNode );
+
+        if ( !pModuleNode || pModuleNode->kind != N_PATH )
+            return LoLCompileParsingError;
+
+        if (
+            (
+                dwModuleIdx = lol_compiler_module_find( pCtx->pCompiler, (LoLStr) pModuleNode->value )
+            ) == LOL_OBJECT_NO_INDEX
+        ) {
+            lol_compiler_raise( pCtx->pCompiler, pAstNode, "unknown imported module in interface reference" );
+            return LoLCompileCodeGenerationError;
+        }
+
+        if (
+            (
+                dwIdx = lol_compiler_import_add( pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_INTERFACE, dwModuleIdx )
+            ) == LOL_OBJECT_NO_INDEX ||
+            ! (
+                pImport = (LoLObjImport *)llist_getitemAt( pCtx->pCompiler->pImports, dwIdx )
+            )
+        ) 
+            return LoLCompileInternalError;
+
+        dwSymIdx = pImport->dwSymIdx;
+    }
+
+    else {
+        if ( (dwSymIdx = lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_INTERFACE, (LoLDWord) llist_size(pCtx->pCompiler->pInterfaces), LOL_ZERO, LOL_ZERO, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
+            return LoLCompileInternalError;
+    }
 
     dwIdx = LOL_OBJECT_NO_INDEX;
 
@@ -913,7 +1005,10 @@ static LoLCompileStatus lol_compiler_class_ifaceref_compile(LoLCompileContext *p
         iface.dwNameOff = lol_compiler_str_intern( pCtx->pCompiler, (LoLStr) pLoLNode->value );
         iface.dwFirstMethod = (LoLDWord) llist_size( pCtx->pCompiler->pInterfaceMethods );
         dwIdx = (LoLDWord) llist_size( pCtx->pCompiler->pInterfaces );
-        if ( !LOL_COMPILER_LIST_PUSH(pCtx->pCompiler->pInterfaces, iface) )
+        if (
+            iface.dwNameOff == LOL_OBJECT_NO_INDEX ||
+            !LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pInterfaces, iface )
+        )
             return LoLCompileInternalError;
     }
 
@@ -1168,7 +1263,7 @@ static LoLCompileStatus lol_compiler_class_compile(LoLCompileContext *pCtx, Tree
 
     if (
         !pAstNode || 
-        ( dwIdx = lol_compiler_class_add(pCtx->pCompiler, pAstNode) ) == LOL_OBJECT_NO_INDEX ||
+        ( dwIdx = lol_compiler_class_add(pCtx->pCompiler, pAstNode, LOL_ZERO) ) == LOL_OBJECT_NO_INDEX ||
         !( pCls = (LoLObjClass *) llist_getitemAt(pCtx->pCompiler->pClasses, dwIdx) )
     )
         return LoLCompileInternalError; 
@@ -2038,15 +2133,18 @@ LoLCompileStatus lol_compiler_compile_ast(LoLCompiler *pCompiler, Tree *pAst) {
     */
 
     for ( LoLObjClass *pCls = (LoLObjClass *) llist_getitem(pCompiler->pClasses); pCls; pCls = (LoLObjClass *) llist_next(pCompiler->pClasses) )
-        if ( !(pCls->dwFlags & LOL_CLASS_FLAG_DEFINED) ) {
+        if ( !(pCls->dwFlags & LOL_CLASS_FLAG_DEFINED) && pCls->dwModuleIdx == LOL_ZERO ) {
             lol_compiler_raise(  pCompiler, LOL_NULL, "referenced base class has no definition" );
             goto COMPILE_AST_END;
         }
 
     for ( LoLObjInterface *pIFace = (LoLObjInterface *) llist_getitem(pCompiler->pInterfaces); pIFace; pIFace = (LoLObjInterface *) llist_next(pCompiler->pInterfaces) )
         if ( !(pIFace->dwFlags & LOL_INTERFACE_FLAG_DEFINED) ) {
-            lol_compiler_raise(  pCompiler, LOL_NULL, "referenced interface has no definition" );
-            goto COMPILE_AST_END;
+            pPtr = llist_getitemAt( pCompiler->pSymbols, pIFace->dwSymIdx );
+            if ( !pPtr || ((LoLObjSym *) pPtr)->dwModuleIdx == LOL_ZERO ) {
+                lol_compiler_raise(  pCompiler, LOL_NULL, "referenced interface has no definition" );
+                goto COMPILE_AST_END;
+            }
         }
 
     if ( !lol_compiler_oop_validate(pCompiler) )

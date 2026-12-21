@@ -517,6 +517,16 @@ static TreeNode *lol_parser_oop_iface(LoLParser *pParser, Tree *pLoLAst, TreeNod
 
 static TreeNode *lol_parser_oop_ident(LoLParser *pParser, Tree *pLoLAst, TreeNode *pAstNode, LoLNodeKind kind) {
     LoLNode *pLoLNode;
+    LoLNode *pPathNode;
+    LoLToken pathTok;
+
+    LoLStr szModule = LOL_NULL;
+    LoLStr szLast = LOL_NULL;
+
+    LoLQWord qwModuleLen = 0;
+    LoLQWord qwLastLen;
+
+    TreeNode *pTreeNode;
 
     if ( pParser->pCur->type != TOK_IDENT ) {
         lol_err_register(
@@ -526,9 +536,121 @@ static TreeNode *lol_parser_oop_ident(LoLParser *pParser, Tree *pLoLAst, TreeNod
         return LOL_NULL;
     }
 
-    pLoLNode = lol_parser_newnode( pParser->pCur, kind, OP_NOTHING );
+    /* Keep the most recently read identifier as the possible type name.
+        Every identifier before it becomes part of the module path. */
+    if (!(
+        szLast = lol_strdup(
+            (LoLStr) pParser->pCur->value,
+            strlen( (LoLStr) pParser->pCur->value )
+        )
+    ))
+        return LOL_NULL;
+
     PARSER_NEXT( pParser );
-    return tree_insert( pLoLAst, pAstNode, &pLoLNode );
+
+    while ( pParser->pCur->type == TOK_DOT ) {
+        PARSER_NEXT( pParser );
+
+        if (pParser->pCur->type != TOK_IDENT) {
+            lol_err_register( pParser, pParser->pCur, "identifier expected after module path separator" );
+
+            free( szLast );
+            free(  szModule);
+            return LOL_NULL;
+        }
+
+        /* Move the previous identifier into the module path. */
+        qwLastLen = strlen( szLast );
+
+        {
+            LoLStr szNew = (LoLStr)realloc( szModule, qwModuleLen + qwLastLen + 2 );
+
+            if ( !szNew ) {
+                free( szLast );
+                free( szModule );
+                return LOL_NULL;
+            }
+
+            szModule = szNew;
+
+            if ( qwModuleLen ) 
+                szModule[ qwModuleLen++ ] = LEXER_DOT;
+
+            memcpy(
+                szModule + qwModuleLen,
+                szLast,
+                qwLastLen
+            );
+
+            qwModuleLen += qwLastLen;
+            szModule[ qwModuleLen ] = LEXER_LF;
+        }
+
+        free( szLast );
+
+        if (!(
+            szLast = lol_strdup(
+                (LoLStr) pParser->pCur->value,
+                strlen( (LoLStr) pParser->pCur->value )
+            )
+        )) {
+            free( szModule );
+            return LOL_NULL;
+        }
+
+        PARSER_NEXT( pParser );
+    }
+
+    pLoLNode = lol_parser_newnode(
+        pParser->pPrev,
+        kind,
+        OP_NOTHING
+    );
+
+    if ( !pLoLNode ) {
+        free( szLast );
+        free( szModule );
+        return LOL_NULL;
+    }
+
+    /* Replace the copied value with our preserved type name. */
+    if ( pLoLNode->value )
+        free( pLoLNode->value );
+
+    pLoLNode->value = szLast;
+
+    if ( !(pTreeNode = tree_insert(pLoLAst, pAstNode, &pLoLNode)) ) {
+        free( szModule );
+        return LOL_NULL;
+    }
+
+    if ( szModule ) { /* Create the module-path child. */
+        memset( &pathTok, LOL_ZERO, sizeof(pathTok) );
+
+        pathTok.type = TOK_PATH;
+        pathTok.value = (LoLValue) szModule ;
+        pathTok.dwLine = pParser->pPrev->dwLine;
+        pathTok.qwPos = pParser->pPrev->qwPos;
+
+        pPathNode = lol_parser_newnode(
+            &pathTok,
+            N_PATH,
+            OP_NOTHING
+        );
+
+        free( szModule );
+
+        if ( !pPathNode )
+            return LOL_NULL;
+
+        if ( !tree_insert(pLoLAst, pTreeNode, &pPathNode) ) {
+            free( pPathNode->value );
+            free( pPathNode );
+            return LOL_NULL;
+        }
+    }
+
+    return pTreeNode;
 }
 
 static TreeNode *lol_parser_oop_class(LoLParser *pParser, Tree *pLoLAst, TreeNode *pAstNode) {
