@@ -17,6 +17,7 @@
 #define LEXER_TAB '\t'
 #define LEXER_NUL '\0'
 #define LEXER_HASH '#'
+#define LEXER_ATSIGN '@'
 #define LEXER_FORWARD_SLASH '/'
 #define LEXER_PERCENT '%'
 #define LEXER_BACKSLASH '\\'
@@ -57,9 +58,10 @@ typedef struct _LoLexer {
 
 typedef enum {
     TOK_EOF = 0,
+    TOK_PROG,
 
     /* literals */
-    TOK_IDENT, TOK_INT, TOK_FLOAT, TOK_STRING, TOK_PATH,
+    TOK_IDENT, TOK_INT, TOK_FLOAT, TOK_STRING, TOK_BYTES, TOK_PATH,
 
     /* LoLKeywords */
     TOK_NOTHING, TOK_IF, TOK_ELSE, TOK_FOR, TOK_IN, TOK_WHILE,
@@ -123,6 +125,7 @@ typedef struct _LoLKeyword {
 LoLexer *lol_lexer(LoLStr sLoLSrc, LoLQWord qwSrcSize);
 LoLToken *lol_lexer_scan(LoLexer *pLexer);
 LoLToken *lol_lexer_scanpath(LoLexer *pLexer);
+LoLToken *lol_lexer_mktok(LoLexer *pLexer, LoLTokenType tok_type, LoLValue value, LoLDWord dwLine, LoLQWord qwPos);
 LoLVoid lol_lexer_dntok(LoLToken **ppTok);
 LoLVoid lol_lexer_done(LoLexer **ppLexer);
 

@@ -16,10 +16,12 @@ LoLStr lol_strdup(LoLStr sSrc, LoLQWord qwSize);
 LoLBytes lol_memdup(LoLBytes pSrc, LoLQWord qwSize);
 LoLDWord lol_read_u32_le(const LoLBytes p);
 LoLVoid lol_write_u32_le(LoLBytes p, LoLDWord dwValue);
+LoLByte lol_hex_value(LoLChr c);
 
 LoLBuffer *lol_buffer_new(LoLQWord qwInitialCapacity);
 LoLBool lol_buffer_append(LoLBuffer *pBuf, LoLBytes pData, LoLQWord qwSize);
 LoLBool lol_buffer_appendat(LoLBuffer *pBuf, LoLBytes pData, LoLQWord qwSize, LoLQWord qwIdx);
+LoLBuffer *lol_buffer_dup(LoLBuffer *pBuf);
 LoLQWord lol_buffer_size(LoLBuffer *pBuf);
 LoLVoid lol_buffer_done(LoLBuffer **ppBuf);
 

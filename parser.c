@@ -70,6 +70,13 @@ static LoLVoid lol_parser_printnode(LoLPtr ppNode) {
         case N_LIT_STRING:
             printf( "String \"%s\"", (LoLStr) pLoLNode->value );
             break;
+        case N_LIT_BYTES:
+            printf( "Bytes => " );
+            for ( unsigned i = 0; i < lol_buffer_size((LoLBuffer *) pLoLNode->value) && i < 8; i++ )
+                printf( "\\x%X", *((LoLByte *)((LoLBuffer *) pLoLNode->value)->p + i) );
+            if ( lol_buffer_size((LoLBuffer *) pLoLNode->value) >= 8 )
+                printf( "..." );
+            break;
         case N_LIT_LIST:
             printf( "List" );
             break;
@@ -132,8 +139,13 @@ static LoLVoid lol_parser_printnode(LoLPtr ppNode) {
 }
 
 static LoLVoid lol_parser_freenode(LoLPtr ppNode) {
-    if ( (*(LoLNode **) ppNode)->value )
-        free( (*(LoLNode **) ppNode)->value );
+    if ( (*(LoLNode **) ppNode)->value ) {
+        if ( (*(LoLNode **) ppNode)->kind == N_LIT_BYTES )
+            lol_buffer_done( (LoLBuffer **) &(*(LoLNode **) ppNode)->value );
+
+        else
+            free( (*(LoLNode **) ppNode)->value );
+    }
         
     free( *(LoLPtr **) ppNode );
     free( ppNode );
@@ -583,7 +595,7 @@ static TreeNode *lol_parser_oop_ident(LoLParser *pParser, Tree *pLoLAst, TreeNod
             );
 
             qwModuleLen += qwLastLen;
-            szModule[ qwModuleLen ] = LEXER_LF;
+            szModule[ qwModuleLen ] = LEXER_NUL;
         }
 
         free( szLast );
@@ -971,16 +983,19 @@ Tree *lol_parser_launch(LoLParser *pParser) {
     Tree *pLoLAst;
     LoLNode *pLoLNode;
     TreeNode *pNode;
+    LoLToken *pProg;
 
     if ( !(pLoLAst = tree_init(sizeof(LoLNode *), malloc, lol_parser_freenode, lol_parser_printnode, LOL_NULL)) )
         return LOL_NULL;
 
-    pLoLNode = lol_parser_newnode( pParser->pCur, N_PROGRAM, OP_NOTHING );
-    pLoLNode->dwLine = pLoLNode->qwPos = 0;
-    if ( pLoLNode->value )
-        free( pLoLNode->value );
-    pLoLNode->value = lol_strdup( "LoLProgram", 10 );
+    if ( !(pProg = lol_lexer_mktok(pParser->pLex, TOK_PROG, (LoLValue) strdup("LoLProgram"), 0, 0)) ) {
+        tree_cleanup( &pLoLAst );
+        return LOL_NULL;
+    }
+
+    pLoLNode = lol_parser_newnode( pProg, N_PROGRAM, OP_NOTHING );
     pNode = tree_insert( pLoLAst, LOL_NULL, &pLoLNode );
+    lol_lexer_dntok( &pProg );
 
     while ( pParser->pCur->type != TOK_EOF ) {
         lol_parser_skip( pParser );
@@ -1007,6 +1022,7 @@ LoLNode *lol_parser_newnode(LoLToken *pTok, LoLNodeKind kind, LoLOpKind op_kind)
         pNode->qwPos = pTok->qwPos;
 
         switch ( pTok->type ) {
+        case TOK_PROG:
         case TOK_IDENT:
         case TOK_STRING:
         case TOK_ERROR:
@@ -1021,9 +1037,15 @@ LoLNode *lol_parser_newnode(LoLToken *pTok, LoLNodeKind kind, LoLOpKind op_kind)
         
         case TOK_TRUE:
         case TOK_FALSE:
-            pNode->value = (LoLValue) malloc( sizeof(LoLByte) );
+            pNode->value = (LoLValue) malloc( sizeof(LoLBool) );
             if ( pNode->value )
                 *( (LoLBool *) pNode->value ) = (LoLBool) ( pTok->type == TOK_TRUE );
+            break;
+
+        case TOK_BYTES:
+            /* Steal ownership of the buffer. */
+            pNode->value = pTok->value;
+            pTok->value = LOL_NULL; /* Don't f**king free what ain't yours. */
             break;
 
         default:

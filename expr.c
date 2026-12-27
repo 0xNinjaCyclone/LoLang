@@ -28,6 +28,12 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
         return pNode;
     }
 
+    if ( t == TOK_BYTES ) {
+        PARSER_NEXT( pParser );
+        pLoLNode = lol_parser_newnode( pParser->pPrev, N_LIT_BYTES, OP_NOTHING );
+        return tree_node_create( pLoLAst, &pLoLNode );
+    }
+
     if ( t == TOK_INT || t == TOK_FLOAT ) {
         PARSER_NEXT( pParser );
         pLoLNode = lol_parser_newnode( pParser->pPrev, t == TOK_INT ? N_LIT_INT : N_LIT_FLOAT, OP_NOTHING );
@@ -55,7 +61,7 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
             return LOL_NULL;
         if ( pParser->pCur->type != TOK_RPAREN ) {
             lol_err_register( pParser, pParser->pCur, "expressions must closed with ')'" );
-            return LOL_NULL;
+            goto EXPR_PRIMARY_FAIL;
         }
         PARSER_NEXT( pParser );
         return pNode;
@@ -69,8 +75,10 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
         if ( pParser->pCur->type != TOK_RBRACKET )
             while ( LOL_TRUE ) {
                 lol_parser_skip( pParser );
-                if ( !lol_parser_expr(pParser, pLoLAst, pNode) )
+                if ( !lol_parser_expr(pParser, pLoLAst, pNode) ) {
+                    tree_free( (LoLPtr) pNode );
                     return LOL_NULL;
+                }
                 if ( pParser->pCur->type != TOK_COMMA )
                     break;
                 PARSER_NEXT( pParser );
@@ -79,7 +87,7 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
         lol_parser_skip( pParser );
         if ( pParser->pCur->type != TOK_RBRACKET ) {
             lol_err_register( pParser, pParser->pCur, "lists must closed with ']'" );
-            return LOL_NULL;
+            goto EXPR_PRIMARY_FAIL;
         }
         
         PARSER_NEXT( pParser );
@@ -97,17 +105,22 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
 
                 pLoLNode = lol_parser_newnode( pParser->pCur, N_MAP_PAIR, OP_NOTHING );
                 pChild = tree_node_create( pLoLAst, &pLoLNode );
-                if ( !lol_parser_expr(pParser, pLoLAst, pChild) )
-                    return LOL_NULL;
+                if ( !lol_parser_expr(pParser, pLoLAst, pChild) ) {
+                    tree_free( (LoLPtr) pChild );
+                    goto EXPR_PRIMARY_FAIL;
+                }
                 
                 if ( pParser->pCur->type != TOK_COLON ) {
+                    tree_free( (LoLPtr) pChild );
                     lol_err_register( pParser, pParser->pCur, "':' expected after key" );
-                    return LOL_NULL;
+                    goto EXPR_PRIMARY_FAIL;
                 }
 
                 PARSER_NEXT( pParser );
-                if ( !lol_parser_expr(pParser, pLoLAst, pChild) )
-                    return LOL_NULL;
+                if ( !lol_parser_expr(pParser, pLoLAst, pChild) ) {
+                    tree_free( (LoLPtr) pChild );
+                    goto EXPR_PRIMARY_FAIL;
+                }
                 tree_insert2( pLoLAst, pNode, pChild );
                 if ( pParser->pCur->type != TOK_COMMA )
                     break;
@@ -118,7 +131,7 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
         lol_parser_skip( pParser );
         if ( pParser->pCur->type != TOK_RBRACE ) {
             lol_err_register( pParser, pParser->pCur, "'}' expected to close map" );
-            return LOL_NULL;
+            goto EXPR_PRIMARY_FAIL;
         }
 
         PARSER_NEXT( pParser );
@@ -128,6 +141,9 @@ static TreeNode *lol_expr_primary(LoLParser *pParser, Tree *pLoLAst) {
     PARSER_NEXT( pParser );
     lol_err_register( pParser, pParser->pPrev, "Invalid expression!" );
 
+EXPR_PRIMARY_FAIL:
+    if ( pNode )
+        tree_free( (LoLPtr) pNode );
     return LOL_NULL;
 }
 

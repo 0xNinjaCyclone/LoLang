@@ -93,7 +93,7 @@ static LoLVoid lol_lexer_skip(LoLexer *pLexer) {
     }
 }
 
-static LoLToken *lol_lexer_mktok(LoLexer *pLexer, LoLTokenType tok_type, LoLValue value, LoLDWord dwLine, LoLQWord qwPos) {
+LoLToken *lol_lexer_mktok(LoLexer *pLexer, LoLTokenType tok_type, LoLValue value, LoLDWord dwLine, LoLQWord qwPos) {
     LoLToken *pTok;
 
     if ( pTok = (LoLToken *) malloc(sizeof(LoLToken)) ) {
@@ -143,6 +143,84 @@ static LoLToken *lol_lexer_identifier(LoLexer *pLexer, LoLDWord dwLine, LoLQWord
             return lol_lexer_mktok( pLexer, pKwd->tok_type, (LoLValue) szKwd, dwLine, qwPos);
 
     return lol_lexer_mktok( pLexer, TOK_IDENT, (LoLValue) szKwd, dwLine, qwPos );
+}
+
+static LoLToken *lol_lexer_bytes(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwPos) {
+    LoLChr c;
+    LoLByte bValueA, bValueB;
+    LoLBuffer *pBuf = LOL_NULL;
+
+    c = LEXER_READ( pLexer );
+
+    if ( c != LEXER_ATSIGN )
+        goto BYTES_FAIL;
+
+    lol_lexer_walk( pLexer );
+    lol_lexer_skip( pLexer );
+
+    if ( !LEXER_CANREAD(pLexer) || (c = LEXER_READ(pLexer)) != LEXER_OPENCBRACKET )
+        return lol_lexer_err( pLexer, "Invalid bytes format (open brace expected)", dwLine, qwPos );
+
+    if ( !(pBuf = lol_buffer_new(64)) )
+        goto BYTES_FAIL;
+
+    while ( LEXER_CANREAD(pLexer) ) {
+        lol_lexer_walk( pLexer );
+        lol_lexer_skip( pLexer );
+
+        if ( !LEXER_CANREAD(pLexer) || !(c = LEXER_READ(pLexer)) )
+            goto BYTES_FAIL;
+
+        if ( c == LEXER_CLOSECBRACKET )
+            break;
+
+        if ( c != LEXER_LF ) { 
+            if ( !isxdigit((unsigned char) c) ) 
+                goto BYTES_FAIL;
+
+            if ( (bValueB = lol_hex_value(c)) == 0xFF )
+                goto BYTES_FAIL;
+
+            bValueA = bValueB << 4;
+
+            lol_lexer_walk( pLexer );
+            lol_lexer_skip( pLexer );
+
+            if ( !LEXER_CANREAD(pLexer) )
+                goto BYTES_FAIL;
+
+            c = LEXER_READ( pLexer );
+
+            if ( isxdigit((unsigned char) c) ) {
+                if ( (bValueB = lol_hex_value(c)) == 0xFF )
+                    goto BYTES_FAIL;
+
+                bValueA |= bValueB;
+                lol_lexer_walk( pLexer );
+            } 
+            
+            else if ( c != LEXER_CLOSECBRACKET || !LEXER_ISWS(pLexer) )
+                goto BYTES_FAIL;
+
+            if ( !lol_buffer_append(pBuf, &bValueA, 1) )
+                goto BYTES_FAIL;
+
+            if ( c == LEXER_CLOSECBRACKET )
+                break;
+        }
+    }
+
+    if ( !LEXER_CANREAD(pLexer) || LEXER_READ(pLexer) != LEXER_CLOSECBRACKET )
+        goto BYTES_FAIL;
+
+    lol_lexer_walk( pLexer );
+    return lol_lexer_mktok( pLexer, TOK_BYTES, pBuf, dwLine, qwPos );
+
+BYTES_FAIL:
+    if ( pBuf )
+        lol_buffer_done( &pBuf );
+
+    return lol_lexer_err( pLexer, "Invalid bytes format", pLexer->dwLine, pLexer->qwPos-1 );
 }
 
 static LoLToken *lol_lexer_string(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwPos) {
@@ -330,6 +408,9 @@ LoLToken *lol_lexer_scan(LoLexer *pLexer) {
 
     else if ( c == LEXER_DQUOTE || c == LEXER_SQUOTE )
         return lol_lexer_string( pLexer, pLexer->dwLine, pLexer->qwPos );
+
+    else if ( c == LEXER_ATSIGN )
+        return lol_lexer_bytes( pLexer, pLexer->dwLine, pLexer->qwPos );
 
     else {
         dwLine = pLexer->dwLine;

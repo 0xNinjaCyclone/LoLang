@@ -285,6 +285,10 @@ static LoLDWord lol_compiler_constant_lit(LoLCompiler *pCompiler, TreeNode *pAst
             
         case N_LIT_STRING:
             return lol_compiler_constant_add( pCompiler, LOL_CONST_STRING, (LoLBytes) pNode->value, strlen((LoLStr) pNode->value) + 1 );
+
+        case N_LIT_BYTES:
+            pPtr = pNode->value;
+            return lol_compiler_constant_add( pCompiler, LOL_CONST_BYTES, ((LoLBuffer *) pPtr)->p, lol_buffer_size((LoLBuffer *) pPtr) );
             
         case N_LIT_LIST:
             dwCount = LOL_COMPILER_NODE_CHILD_COUNT( pAstNode );
@@ -1750,8 +1754,8 @@ static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeN
                         pLoLNode->kind == N_BINOP || pLoLNode->kind == N_UNOP ||
                         pLoLNode->kind == N_LIT_NOTHING || pLoLNode->kind == N_LIT_INT ||
                         pLoLNode->kind == N_LIT_FLOAT || pLoLNode->kind == N_LIT_BOOL ||
-                        pLoLNode->kind == N_LIT_STRING || pLoLNode->kind == N_LIT_LIST ||
-                        pLoLNode->kind == N_LIT_MAP 
+                        pLoLNode->kind == N_LIT_STRING || pLoLNode->kind == N_LIT_BYTES ||
+                        pLoLNode->kind == N_LIT_LIST || pLoLNode->kind == N_LIT_MAP 
                     )
                 ) {
                     if ( (s = lol_compiler_emit(pCtx, LOL_OP_POP, LOL_ZERO, LOL_ZERO)) != LoLCompileSuccess)
@@ -1841,6 +1845,7 @@ static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeN
         case N_LIT_BOOL:
         case N_LIT_INT:
         case N_LIT_FLOAT:
+        case N_LIT_BYTES:
         case N_LIT_STRING:
             if ( (dwIdx = lol_compiler_constant_lit(pCtx->pCompiler, pAstNode)) == LOL_OBJECT_NO_INDEX ) {
                 lol_compiler_raise( pCtx->pCompiler, pAstNode, "unable to add literal constant!" );

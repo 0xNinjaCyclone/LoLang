@@ -36,6 +36,7 @@ typedef enum {
     N_LIT_FLOAT,
     N_LIT_BOOL,
     N_LIT_STRING,
+    N_LIT_BYTES,
     N_LIT_LIST,
     N_LIT_MAP,
 

@@ -430,6 +430,14 @@ static LoLVoid lol_object_print_constants(LoLPtr pConstants, LoLDWord dwCount, L
         case LOL_CONST_FLOAT:
             printf( "%-*s %-*u %-*.*f\n", p[0], "Float", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], 2, *(LoLFloat *)((LoLObjConstant *) qwPtr)->payload );
             break;
+        case LOL_CONST_BYTES:
+            printf( "%-*s %-*u ", p[0], "Bytes", p[1], ((LoLObjConstant *) qwPtr)->dwLen );
+            for ( unsigned i = 0; i < ((LoLObjConstant *) qwPtr)->dwLen && i < 8; i++ )
+                printf( "\\x%X", ((LoLObjConstant *) qwPtr)->payload[i] );
+            if ( ((LoLObjConstant *) qwPtr)->dwLen >= 8 )
+                printf( "..." );
+            putchar( '\n' );
+            break;
         case LOL_CONST_STRING:
             printf( "%-*s %-*u %-*s\n", p[0], "String", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], (LoLStr)((LoLObjConstant *) qwPtr)->payload );
             break;
