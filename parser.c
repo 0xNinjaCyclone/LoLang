@@ -988,7 +988,7 @@ Tree *lol_parser_launch(LoLParser *pParser) {
     if ( !(pLoLAst = tree_init(sizeof(LoLNode *), malloc, lol_parser_freenode, lol_parser_printnode, LOL_NULL)) )
         return LOL_NULL;
 
-    if ( !(pProg = lol_lexer_mktok(pParser->pLex, TOK_PROG, (LoLValue) strdup("LoLProgram"), 0, 0)) ) {
+    if ( !(pProg = lol_lexer_mktok(pParser->pLex, TOK_PROG, (LoLValue) lol_strdup("LoLProgram", 10), 0, 0)) ) {
         tree_cleanup( &pLoLAst );
         return LOL_NULL;
     }

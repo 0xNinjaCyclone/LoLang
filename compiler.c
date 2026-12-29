@@ -65,49 +65,73 @@ static LoLOpcode lol_compiler_binary_opcode(LoLOpKind op_kind) {
     }
 }
 
-static LoLDWord lol_compiler_str_intern(LoLCompiler *pCompiler, LoLStr szStr) {
-    LoLStr szStr2;
+static LoLStr lol_compiler_str_atoff(LoLCompiler *pCompiler, LoLDWord dwStrOff) {
     LoLDWord dwOff = LOL_ZERO;
+    LoLDWord dwLen;
 
-    if ( szStr2 = (LoLStr) llist_getitem(pCompiler->pStrings) ) 
-        do {
-            szStr2 = *(LoLStr *) szStr2;
-            if ( strlen(szStr) == strlen(szStr2) && strcmp(szStr, szStr2) == LOL_ZERO )
-                return dwOff;
+    for ( LoLStr s = (LoLStr) llist_getitem(pCompiler->pStrings); s; s = (LoLStr) llist_next(pCompiler->pStrings) ) {
+        s = *(LoLStr *) s;
+        if ( dwOff == dwStrOff )
+            return s;
 
-            if ( strlen(szStr2) + 1 > UINT32_MAX - dwOff ) /* Int overflow! */
-                return LOL_OBJECT_NO_INDEX;
+        dwLen = strlen( s );
+        if ( dwLen + 1 > UINT32_MAX - dwOff ) /* Int overflow! */
+            break;
 
-            dwOff += strlen( szStr2 ) + 1;
-        } while ( szStr2 = (LoLStr) llist_next(pCompiler->pStrings) );
+        dwOff += dwLen + 1;
+    }
+
+    return LOL_NULL;
+}
+
+static LoLDWord lol_compiler_str_2off(LoLCompiler *pCompiler, LoLStr szStr) {
+    LoLDWord dwOff;
+    LoLDWord dwLenA;
+    LoLDWord dwLenB;
+
+    dwOff = LOL_ZERO;
+    dwLenA = strlen( szStr );
+
+    for ( LoLStr s = (LoLStr) llist_getitem(pCompiler->pStrings); s; s = (LoLStr) llist_next(pCompiler->pStrings) ) {
+        s = *(LoLStr *) s;
+        dwLenB = strlen( s );
+        if ( dwLenA == dwLenB && strcmp(s, szStr) == LOL_ZERO )
+            return dwOff;
+
+        if ( dwLenB + 1 > UINT32_MAX - dwOff ) /* Int overflow! */
+            return LOL_OBJECT_NO_INDEX;
+
+        dwOff += dwLenB + 1;
+    }
+
+    return LOL_OBJECT_NO_INDEX;
+}
+
+static LoLDWord lol_compiler_str_intern(LoLCompiler *pCompiler, LoLStr szStr) {
+    LoLDWord dwOff;
+
+    if ( (dwOff = lol_compiler_str_2off(pCompiler, szStr)) != LOL_OBJECT_NO_INDEX )
+        return dwOff;
 
     szStr = lol_strdup( szStr, strlen(szStr) );
     if ( !szStr || !LOL_COMPILER_LIST_PUSH(pCompiler->pStrings, szStr) )
         return LOL_OBJECT_NO_INDEX;
 
-    return dwOff;
+    return lol_compiler_str_2off( pCompiler, szStr );
 }
 
 static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwModuleIdx) {
     LoLObjSym *pSym;
-    LoLStr szName;
-    LoLQWord qwLen;
     LoLDWord dwOff;
 
-    qwLen = strlen( szSymName );
+    dwOff = lol_compiler_str_2off( pCompiler, szSymName );
     
-    if ( pSym = (LoLObjSym *) llist_getitem(pCompiler->pSymbols) )
+    if ( dwOff != LOL_OBJECT_NO_INDEX && (pSym = (LoLObjSym *) llist_getitem(pCompiler->pSymbols)) )
         do {
-            dwOff = LOL_ZERO;
 
-            if ( pSym->wKind == (LoLWord) type && pSym->dwModuleIdx == dwModuleIdx )
-                if ( szName = (LoLStr) llist_getitem(pCompiler->pStrings) )
-                    do {
-                        szName = *(LoLStr *) szName;
-                        if ( pSym->dwNameOff == dwOff && qwLen == strlen(szName) && strcmp(szName, szSymName) == LOL_ZERO )
-                            return pSym->dwIdx;
-                        dwOff += strlen( szName ) + 1;
-                    } while ( szName = (LoLStr) llist_next(pCompiler->pStrings) );
+            if ( pSym->wKind == (LoLWord) type && pSym->dwModuleIdx == dwModuleIdx && dwOff == pSym->dwNameOff )
+                return pSym->dwIdx;
+
         } while ( pSym = (LoLObjSym *) llist_next(pCompiler->pSymbols) );
 
     return LOL_OBJECT_NO_INDEX;
@@ -168,24 +192,16 @@ static LoLDWord lol_compiler_local_add(LoLCompileContext *pCtx, LoLStr szStr, Lo
 
 static LoLDWord lol_compiler_global_find(LoLCompiler *pCompiler, LoLStr szStr) {
     LoLObjGlob *pGlob;
-    LoLStr szName;
-    LoLQWord qwLen;
     LoLDWord dwOff;
 
-    qwLen = strlen( szStr );
+    dwOff = lol_compiler_str_2off( pCompiler, szStr );
 
-    if ( pGlob = (LoLObjGlob *) llist_getitem(pCompiler->pGlobals) )
+    if ( dwOff != LOL_OBJECT_NO_INDEX && (pGlob = (LoLObjGlob *) llist_getitem(pCompiler->pGlobals)) )
         do {
-            dwOff = LOL_ZERO;
 
-            if ( szName = (LoLStr) llist_getitem(pCompiler->pStrings) )
-                do {
-                    szName = *(LoLStr *) szName;
-                    if ( pGlob->dwNameOff == dwOff && qwLen == strlen(szName) && strcmp(szStr, szName) == 0 )
-                        return pGlob->dwIdx;
-
-                    dwOff += strlen( szName ) + 1;
-                } while ( szName = (LoLStr) llist_next(pCompiler->pStrings) );
+            if ( pGlob->dwNameOff == dwOff )
+                return pGlob->dwIdx;
+            
         } while ( pGlob = (LoLObjGlob *) llist_next(pCompiler->pGlobals) );
 
     return LOL_OBJECT_NO_INDEX;
@@ -343,20 +359,15 @@ static LoLBool lol_compiler_variable_check(LoLCompileContext *pCtx, LoLStr szNam
 
 static LoLDWord lol_compiler_module_find(LoLCompiler *pCompiler, LoLStr szModule) {
     LoLObjModule *pModule;
-    LoLStr szStr;
     LoLDWord dwOff;
 
-    if ( pModule = (LoLObjModule *) llist_getitem(pCompiler->pModules) )
-        do {
-            dwOff = LOL_ZERO;
+    dwOff = lol_compiler_str_2off( pCompiler, szModule );
 
-            if ( szStr = (LoLStr) llist_getitem(pCompiler->pStrings) )
-                do {
-                    szStr = *(LoLStr *) szStr;
-                    if ( dwOff == pModule->dwNameOff && strlen(szStr) == strlen(szModule) && strcmp(szStr, szModule) == LOL_ZERO )
-                        return pModule->dwIdx;
-                    dwOff += strlen( szStr ) + 1;
-                } while ( szStr = (LoLStr) llist_next(pCompiler->pStrings) );
+    if ( dwOff != LOL_OBJECT_NO_INDEX && (pModule = (LoLObjModule *) llist_getitem(pCompiler->pModules)) )
+        do {
+            
+            if ( pModule->dwNameOff == dwOff )
+                return pModule->dwIdx;
 
         } while ( pModule = (LoLObjModule *) llist_next(pCompiler->pModules) );
 
@@ -657,26 +668,17 @@ static LoLCompileStatus lol_compiler_while_compile(LoLCompileContext *pCtx, Tree
 static LoLDWord lol_compiler_function_find(LoLCompiler *pCompiler, LoLStr szName, LoLDWord dwModuleIdx) {
     LoLObjFunc *pFunc;
     LoLObjSym *pSym;
-    LoLStr szStr;
-    LoLQWord qwLen;
     LoLDWord dwOff;
     LoLDWord dwIdx;
 
     dwIdx = LOL_ZERO;
-    qwLen = strlen( szName );
+    dwOff = lol_compiler_str_2off( pCompiler, szName );
 
-    if ( pFunc = (LoLObjFunc *) llist_getitem(pCompiler->pFunctions) )
+    if ( dwOff != LOL_OBJECT_NO_INDEX && (pFunc = (LoLObjFunc *) llist_getitem(pCompiler->pFunctions)) )
         do {
-            dwOff = LOL_ZERO;
-            if ( (pSym = llist_getitemAt(pCompiler->pSymbols, pFunc->dwSymIdx)) && pSym->dwModuleIdx == dwModuleIdx )
-                if ( szStr = (LoLStr) llist_getitem(pCompiler->pStrings) )
-                    do {
-                        szStr = *(LoLStr *) szStr;
-                        if ( dwOff == pSym->dwNameOff && qwLen == strlen(szStr) && strcmp(szName, szStr) == 0 )
-                            return dwIdx;
 
-                        dwOff += (LoLDWord) strlen( szStr ) + 1;
-                    } while ( szStr = (LoLStr) llist_next(pCompiler->pStrings) );
+            if ( (pSym = llist_getitemAt(pCompiler->pSymbols, pFunc->dwSymIdx)) && pSym->dwModuleIdx == dwModuleIdx && pSym->dwNameOff == dwOff )
+                return dwIdx;
                 
             dwIdx++;
         } while (pFunc = (LoLObjFunc *) llist_next(pCompiler->pFunctions) );
@@ -809,6 +811,31 @@ static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, T
 FUNC_FAIL:
     lol_compiler_context_done( &ctx );
     return LoLCompileInternalError;
+}
+
+static LoLBool lol_compiler_class_inherits(LoLCompiler *pCompiler, LoLDWord dwClsIdx, LoLDWord dwAncestorIdx, LoLDWord dwDepth) {
+    LoLObjClass *pCls;
+    LoLObjClassBase *pBase;
+    LoLDWord dwValueA;
+    LoLDWord dwValueB;
+
+    if ( dwClsIdx == dwAncestorIdx )
+        return LOL_TRUE;
+
+    dwValueA = llist_size( pCompiler->pClasses );
+    if ( dwDepth >= dwValueA || dwClsIdx >= dwValueA || dwAncestorIdx >= dwValueA )
+        return LOL_FALSE;
+
+    pCls = llist_getitemAt( pCompiler->pClasses, dwClsIdx );
+    dwValueA = pCls->dwNumberOfBases;
+    dwValueB = pCls->dwFirstBase;
+
+    while ( dwValueA-- ) 
+        if ( pBase = llist_getitemAt(pCompiler->pClassBases, dwValueB++) )
+            if ( lol_compiler_class_inherits(pCompiler, pBase->dwClassIdx, dwAncestorIdx, dwDepth + 1) )
+                return LOL_TRUE;
+        
+    return LOL_FALSE;
 }
 
 static LoLDWord lol_compiler_class_find(LoLCompiler *pCompiler, LoLStr szClsName, LoLDWord dwModuleIdx) {
@@ -1051,31 +1078,28 @@ static LoLDWord lol_compiler_class_method_find(LoLCompiler *pCompiler, LoLDWord 
     LoLObjClass *pCls;
     LoLObjClassBase *pBase;
     LoLObjClassMethod *pMethod;
-    LoLDWord dwOff;
-    LoLDWord n1, n2;
+    LoLDWord n, n1, n2;
 
-    n1 = strlen( szMethodName );
+    if ( !(pCls = llist_getitemAt(pCompiler->pClasses, dwOwnerIdx)) )
+        return LOL_FALSE;
 
-    for ( pMethod = (LoLObjClassMethod *) llist_getitem(pCompiler->pClassMethods); pMethod; pMethod = (LoLObjClassMethod *) llist_next(pCompiler->pClassMethods) ) {
-        dwOff = LOL_ZERO;
+    n = pCls->dwNumberOfMethods;
 
-        for ( LoLStr s = (LoLStr) llist_getitem(pCompiler->pStrings); s; s = (LoLStr) llist_next(pCompiler->pStrings) ) {
-            s = *(LoLStr *) s;
-            n2 = strlen( s );
-            if ( pMethod->dwNameOff == dwOff && n1 == n2 && strcmp(szMethodName, s) == LOL_ZERO ) {
-                if ( pdwFlags )
-                    ( *pdwFlags ) = pMethod->dwFlags;
+    for (
+        pMethod = (LoLObjClassMethod *) llist_getitemAt( pCompiler->pClassMethods, pCls->dwFirstMethod ); 
+        pMethod && n--; 
+        pMethod = (LoLObjClassMethod *) llist_next( pCompiler->pClassMethods )
+    )
+        if ( lol_compiler_str_2off(pCompiler, szMethodName) == pMethod->dwNameOff ) {
+            if ( pdwFlags )
+                ( *pdwFlags ) = pMethod->dwFlags;
 
-                return pMethod->dwFuncIdx;
-            }
-
-            dwOff += n2 + 1;
+            return pMethod->dwFuncIdx;
         }
-    }
 
     /* We didn't find the method, may be it an inherited method from base classes */
     if ( pCls = (LoLObjClass *) llist_getitemAt(pCompiler->pClasses, dwOwnerIdx) )
-        for ( n1 = pCls->dwFirstBase; n1 < pCls->dwNumberOfBases; n1++ )
+        for ( n1 = pCls->dwFirstBase, n = pCls->dwNumberOfBases; n--; n1++ )
             if (
                 ( pBase = (LoLObjClassBase *) llist_getitemAt(pCompiler->pClassBases, n1) ) &&
                 ( n2 = lol_compiler_class_method_find(pCompiler, pBase->dwClassIdx, szMethodName, pdwFlags) ) != LOL_OBJECT_NO_INDEX
@@ -1115,7 +1139,8 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
 
     method.dwOwnerClassIdx = dwOwner;
     method.dwFlags = (LoLDWord) pLoLNode->op_kind;
-    method.dwNameOff = pFunc->dwNameOff;
+    if ( (method.dwNameOff = lol_compiler_str_intern(pCtx->pCompiler, (LoLStr) pLoLNode->value)) == LOL_OBJECT_NO_INDEX )
+        return LoLCompileInternalError;
 
     pFunc->dwFlags |= LOL_FUNC_FLAG_METHOD;
     pFunc->dwFlags |= ((method.dwFlags & LOL_MOD_STATIC) ? LOL_FUNC_FLAG_STATIC : LOL_ZERO) | ((method.dwFlags & LOL_MOD_ABSTRACT) ? LOL_FUNC_FLAG_ABSTRACT : LOL_ZERO);
@@ -1419,12 +1444,126 @@ static LoLBool lol_compiler_oop_inherit_validate(LoLCompiler *pCompiler) {
 /* Marks classes as abstract when they inherit unresolved abstract methods, 
     then prevents attempts to instantiate abstract classes. */
 static LoLBool lol_compiler_oop_abstract_classes_validate(LoLCompiler *pCompiler) {
+    List *aCodeLists[] = { pCompiler->pMainCode, pCompiler->pCode };
+    List *pCode;
+    LoLObjClass *pCls;
+    LoLObjClassMethod *pMethod;
+    LoLDWord dwIdxA;
+    LoLDWord dwIdxB;
+    LoLDWord dwValue;
+
+    for ( dwIdxA = LOL_ZERO; dwIdxA < llist_size(pCompiler->pClasses); dwIdxA++ ) 
+        if ( pCls = llist_getitemAt(pCompiler->pClasses, dwIdxA) )
+            for ( dwIdxB = LOL_ZERO; dwIdxB < llist_size(pCompiler->pClassMethods); dwIdxB++ ) 
+                if (
+                    ( pMethod = (LoLObjClassMethod *) llist_getitemAt(pCompiler->pClassMethods, dwIdxB) ) &&
+                    ( pMethod->dwFlags & LOL_MOD_ABSTRACT ) && 
+                    lol_compiler_class_inherits( pCompiler, dwIdxA, pMethod->dwOwnerClassIdx, LOL_ZERO ) &&
+                    lol_compiler_class_method_find(pCompiler, dwIdxA, lol_compiler_str_atoff(pCompiler, pMethod->dwNameOff), &dwValue) != LOL_OBJECT_NO_INDEX &&
+                    ( dwValue & LOL_MOD_ABSTRACT )
+                ) 
+                    pCls->dwFlags |= LOL_CLASS_FLAG_ABSTRACT;
+       
+                    
+    dwIdxA = sizeof( aCodeLists ) / sizeof( List * );
+
+    while ( dwIdxA-- ) {
+        pCode = *( aCodeLists + dwIdxA );
+
+        for (
+            LoLObjInst *pInst = (LoLObjInst *) llist_getitem( pCode );
+            pInst;
+            pInst = (LoLObjInst *) llist_next( pCode )
+        )
+            if ( pInst->code == LOL_OP_NEW_CLASS ) {
+                if ( pInst->dwOperandA >= llist_size(pCompiler->pClasses) )
+                    return LOL_FALSE;
+
+                if ( ((LoLObjClass *) llist_getitemAt(pCompiler->pClasses, pInst->dwOperandA))->dwFlags & LOL_CLASS_FLAG_ABSTRACT ) {
+                    lol_compiler_raise( pCompiler, LOL_NULL, "cannot instantiate an abstract class" );
+                    return LOL_FALSE;
+                }
+            }
+    }
+    
     return LOL_TRUE;
 }
 
 /* Verifies that classes correctly implement all methods required by
     their interfaces, including visibility, abstractness, and parameter count. */
 static LoLBool lol_compiler_oop_iface_ref_validate(LoLCompiler *pCompiler) {
+    LoLObjClass *pCls;
+    LoLObjInterface *pIFace;
+    LoLObjClassInterface *pRef;
+    LoLObjInterfaceMethod *pRequired;
+    LoLObjFunc *pFunc;
+    LoLStr szMethodName;
+    LoLDWord dwIdx;
+    LoLDWord dwFlags;
+    LoLDWord dwVisibility;
+
+    for ( LoLDWord dwClsIdx = LOL_ZERO; dwClsIdx < llist_size(pCompiler->pClasses); dwClsIdx++ ) {
+
+        if ( !(pCls = (LoLObjClass *) llist_getitemAt(pCompiler->pClasses, dwClsIdx)) )
+            return LOL_FALSE;
+
+        for ( LoLDWord dwIdxA = LOL_ZERO; dwIdxA < pCls->dwNumberOfInterfaces; dwIdxA++ ) {
+            
+            if ( 
+                !( pRef = (LoLObjClassInterface *) llist_getitemAt(pCompiler->pClassInterfaces, pCls->dwFirstInterface + dwIdxA) ) ||
+                !( pIFace = (LoLObjInterface *) llist_getitemAt(pCompiler->pInterfaces, pRef->dwInterfaceIdx) )
+             )
+                return LOL_FALSE;
+
+            for ( LoLDWord dwIdxB = LOL_ZERO; dwIdxB < pIFace->dwNumberOfMethods; dwIdxB++ ) {
+
+                if (
+                    !( pRequired = (LoLObjInterfaceMethod *) llist_getitemAt(pCompiler->pInterfaceMethods, pIFace->dwFirstMethod + dwIdxB) ) ||
+                    !( szMethodName = lol_compiler_str_atoff(pCompiler, pRequired->dwNameOff) )
+                )
+                    return LOL_FALSE;
+
+                dwFlags = LOL_ZERO;
+                if ( (dwIdx = lol_compiler_class_method_find(pCompiler, dwClsIdx, szMethodName, &dwFlags)) == LOL_OBJECT_NO_INDEX ) {
+                    lol_compiler_raise( pCompiler, LOL_NULL, "class does not implement interface method" );
+                    return LOL_FALSE;
+                }
+
+                if ( !(pFunc = (LoLObjFunc *) llist_getitemAt(pCompiler->pFunctions, dwIdx)) )
+                    return LOL_FALSE;
+
+                if ( dwFlags & LOL_MOD_ABSTRACT ) {
+                    lol_compiler_raise( pCompiler, LOL_NULL, "interface method implementation cannot be abstract" );
+                    return LOL_FALSE;
+                }
+
+                /* Interface methods are public unless explicitly declared otherwise. */
+                dwVisibility = pRequired->dwFlags & (LOL_MOD_HIDDEN | LOL_MOD_GUARDED | LOL_MOD_EXPOSED);
+                if ( !dwVisibility )
+                    dwVisibility = LOL_MOD_EXPOSED;
+
+                if (
+                    ( (dwVisibility & LOL_MOD_EXPOSED) && !(dwFlags & LOL_MOD_EXPOSED) ) ||
+                    ( (dwVisibility & LOL_MOD_GUARDED) && !(dwFlags & (LOL_MOD_GUARDED | LOL_MOD_EXPOSED)) )
+                ) {
+                    lol_compiler_raise( pCompiler, LOL_NULL, "interface method implementation has incompatible visibility" );
+                    return LOL_FALSE;
+                }
+
+                if ( (dwFlags & LOL_MOD_STATIC) != (pRequired->dwFlags & LOL_MOD_STATIC) ) {
+                    lol_compiler_raise( pCompiler, LOL_NULL, "interface method implementation has incompatible static modifier" );
+                    return LOL_FALSE;
+                }
+
+                /* Class methods include implicit parameters (this/base or cls). */
+                if ( pFunc->dwParameterCount != (LoLDWord) pRequired->wParameterCount + ((dwFlags & LOL_MOD_STATIC) ? 1 : 2) ) {
+                    lol_compiler_raise( pCompiler, LOL_NULL, "interface method implementation has incompatible parameter count" );
+                    return LOL_FALSE;
+                }
+            }
+        }
+    }
+
     return LOL_TRUE;
 }
 
