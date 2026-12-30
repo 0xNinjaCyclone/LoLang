@@ -54,6 +54,12 @@
         dwCount++; \
     }
 
+#define LOL_OBJECT_CHECK_RANGE(off, len, size) \
+    ( (LoLBool)( ((LoLQWord) off) <= ((LoLQWord) size) && ((LoLQWord) len) <= ((LoLQWord) size) - ((LoLQWord) off) ) )
+
+#define LOL_OBJECT_CHECK_ALIGN(value) \
+    ( ((LoLQWord) value) <= UINT64_MAX - (LOL_OBJECT_ALIGNMENT - 1) )
+
 #define LOL_FUNC_FLAG_DEFINED   0x00000001u
 #define LOL_FUNC_FLAG_METHOD    0x00000002u
 #define LOL_FUNC_FLAG_STATIC    0x00000004u

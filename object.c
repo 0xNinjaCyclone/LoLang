@@ -266,8 +266,200 @@ OBJECT_BUILD_FAIL:
     return LOL_NULL;
 }
 
+static LoLDWord lol_object_section_record_size(LoLDWord dwType) {
+    switch ( (LoLObjectSectionType) dwType ) {
+    case LOL_SECTION_STRINGS:
+        return LOL_ZERO;
+    case LOL_SECTION_CONSTANTS:
+        return sizeof( LoLObjConstant );
+    case LOL_SECTION_FUNCTIONS:
+        return sizeof( LoLObjFunc );
+    case LOL_SECTION_GLOBALS:
+        return sizeof( LoLObjGlob );
+    case LOL_SECTION_CLASSES:
+        return sizeof( LoLObjClass );
+    case LOL_SECTION_CLASS_FIELDS:
+        return sizeof( LoLObjClassField );
+    case LOL_SECTION_CLASS_METHODS:
+        return sizeof( LoLObjClassMethod );
+    case LOL_SECTION_CLASS_BASES:
+        return sizeof( LoLObjClassBase );
+    case LOL_SECTION_INTERFACES:
+        return sizeof( LoLObjInterface );
+    case LOL_SECTION_INTERFACE_METHODS:
+        return sizeof( LoLObjInterfaceMethod );
+    case LOL_SECTION_CLASS_INTERFACES:
+        return sizeof( LoLObjClassInterface );
+    case LOL_SECTION_IMPORTS:
+        return sizeof( LoLObjImport );
+    case LOL_SECTION_EXPORTS:
+        return sizeof( LoLObjExport );
+    case LOL_SECTION_SYMBOLS:
+        return sizeof( LoLObjSym );
+    case LOL_SECTION_MODULES:
+        return sizeof( LoLObjModule );
+    case LOL_SECTION_CODE:
+        return LOL_BYTECODE_INSTRUCTION_SIZE;
+    default:
+        return LOL_OBJECT_NO_INDEX;
+    }
+}
+
+static LoLBool lol_object_check_strings(const LoLByte *pData, LoLQWord qwSize, LoLDWord dwCount) {
+    LoLQWord qwPos;
+    const LoLByte *pEnd;
+
+    if ( !dwCount )
+        return (LoLBool) ( qwSize == LOL_ZERO );
+
+    if ( (LoLQWord) dwCount > qwSize )
+        return LOL_FALSE;
+
+    qwPos = LOL_ZERO;
+    while ( dwCount-- ) {
+        if ( qwPos >= qwSize )
+            return LOL_FALSE;
+
+        pEnd = (const LoLByte *) memchr( pData + qwPos, LOL_ZERO, (size_t)(qwSize - qwPos) );
+        if ( !pEnd )
+            return LOL_FALSE;
+
+        qwPos = (LoLQWord)( pEnd - pData ) + 1;
+    }
+
+    return (LoLBool) ( qwPos == qwSize );
+}
+
+
+static LoLBool lol_object_check_constants(const LoLByte *pData, LoLQWord qwSize, LoLDWord dwCount) {
+    LoLQWord qwPos;
+
+    qwPos = LOL_ZERO;
+    for ( LoLDWord i = LOL_ZERO; i < dwCount; i++ ) {
+        LoLObjConstant constant;
+        const LoLByte *pPayload;
+        LoLQWord qwRecSize;
+
+        if ( !LOL_OBJECT_CHECK_RANGE(qwPos, sizeof(LoLObjConstant), qwSize) )
+            return LOL_FALSE;
+
+        memcpy( &constant, pData + qwPos, sizeof(LoLObjConstant) );
+
+        if (
+            constant.dwType < (LoLDWord) LOL_CONST_INT ||
+            constant.dwType > (LoLDWord) LOL_CONST_MAP
+        )
+            return LOL_FALSE;
+
+        if ( !LOL_OBJECT_CHECK_RANGE(qwPos + sizeof(LoLObjConstant), constant.dwLen, qwSize) )
+            return LOL_FALSE;
+
+        pPayload = pData + qwPos + sizeof(LoLObjConstant);
+
+        switch ( (LoLConstantType) constant.dwType ) {
+        case LOL_CONST_INT:
+            if ( constant.dwLen != sizeof(LoLQWord) )
+                return LOL_FALSE;
+            break;
+
+        case LOL_CONST_FLOAT:
+            if ( constant.dwLen != sizeof(LoLFloat) )
+                return LOL_FALSE;
+            break;
+
+        case LOL_CONST_STRING:
+            if ( !constant.dwLen || pPayload[constant.dwLen - 1] != 0 )
+                return LOL_FALSE;
+            break;
+
+        case LOL_CONST_BYTES:
+            break;
+
+        case LOL_CONST_NOTHING:
+            if ( constant.dwLen != LOL_ZERO )
+                return LOL_FALSE;
+            break;
+
+        case LOL_CONST_BOOL:
+            if ( constant.dwLen != sizeof(LoLBool) )
+                return LOL_FALSE;
+            break;
+
+        case LOL_CONST_LIST: {
+            LoLDWord dwItems;
+            LoLQWord qwExpected;
+
+            if ( constant.dwLen < sizeof(LoLObjList) )
+                return LOL_FALSE;
+
+            memcpy( &dwItems, pPayload, sizeof(dwItems) );
+            qwExpected = sizeof(LoLObjList) + (LoLQWord) dwItems * sizeof(LoLDWord);
+            if ( qwExpected != constant.dwLen )
+                return LOL_FALSE;
+
+            for ( LoLDWord j = LOL_ZERO; j < dwItems; j++ ) {
+                LoLDWord dwItem;
+                memcpy(
+                    &dwItem,
+                    pPayload + sizeof(LoLObjList) + (LoLQWord) j * sizeof(LoLDWord),
+                    sizeof(dwItem)
+                );
+
+                if ( dwItem != LOL_OBJECT_NO_INDEX && dwItem >= dwCount )
+                    return LOL_FALSE;
+            }
+            break;
+        }
+
+        case LOL_CONST_MAP: {
+            LoLDWord dwPairs;
+            LoLQWord qwExpected;
+
+            if ( constant.dwLen < sizeof(LoLObjMap) )
+                return LOL_FALSE;
+
+            memcpy( &dwPairs, pPayload, sizeof(dwPairs) );
+            qwExpected = sizeof(LoLObjMap) + (LoLQWord) dwPairs * sizeof(LoLObjMapPair);
+            if ( qwExpected != constant.dwLen )
+                return LOL_FALSE;
+
+            for ( LoLDWord j = LOL_ZERO; j < dwPairs; j++ ) {
+                LoLObjMapPair pair;
+                memcpy(
+                    &pair,
+                    pPayload + sizeof(LoLObjMap) + (LoLQWord) j * sizeof(LoLObjMapPair),
+                    sizeof(pair)
+                );
+
+                if (
+                    ( pair.dwKeyOff != LOL_OBJECT_NO_INDEX && pair.dwKeyOff >= dwCount ) ||
+                    ( pair.dwValOff != LOL_OBJECT_NO_INDEX && pair.dwValOff >= dwCount )
+                )
+                    return LOL_FALSE;
+            }
+            break;
+        }
+
+        default:
+            return LOL_FALSE;
+        }
+
+        qwRecSize = sizeof(LoLObjConstant) + (LoLQWord) constant.dwLen;
+        if (
+            !LOL_OBJECT_CHECK_ALIGN( qwRecSize ) ||
+            !LOL_OBJECT_CHECK_RANGE( qwPos, qwRecSize, qwSize )
+        )
+            return LOL_FALSE;
+
+        qwPos += LOL_OBJECT_ALIGN_UP( qwRecSize, LOL_OBJECT_ALIGNMENT );
+    }
+
+    return (LoLBool) ( qwPos == qwSize );
+}
+
+
 LoLBool lol_object_check(LoLBuffer *pObjCode) {
-    LoLQWord qwPtr;
+    LoLAddr uiPtrAddr;
     LoLDWord dwValueA;
     LoLDWord dwValueB;
     LoLDWord dwValueC;
@@ -278,64 +470,111 @@ LoLBool lol_object_check(LoLBuffer *pObjCode) {
     if ( !pObjCode || !pObjCode->p || lol_buffer_size(pObjCode) < sizeof(LoLObjHeaders) )
         return LOL_FALSE;
 
-    qwPtr = (LoLQWord) pObjCode->p;
+    uiPtrAddr = (LoLAddr) pObjCode->p;
 
-    if ( lol_read_u32_le((LoLBytes) qwPtr) != LOL_OBJECT_MAGIC )
+    if ( lol_read_u32_le((LoLBytes) uiPtrAddr) != LOL_OBJECT_MAGIC )
         return LOL_FALSE;
 
-    dwValueA = ( (LoLObjHeaders *) qwPtr )->dwNumberOfSections;
+    dwValueA = ( (LoLObjHeaders *) uiPtrAddr )->dwNumberOfSections;
 
     if (
-        lol_buffer_size( pObjCode ) != ( (LoLObjHeaders *) qwPtr )->qwObjSize ||
+        lol_buffer_size( pObjCode ) != ( (LoLObjHeaders *) uiPtrAddr )->qwObjSize ||
         dwValueA > LOL_OBJECT_SECTIONS_COUNT_MAX ||
-        ( (LoLObjHeaders *) qwPtr )->dwHdrSize != sizeof(LoLObjHeaders) + dwValueA * sizeof(LoLObjectSectionDirectory)
+        ( (LoLObjHeaders *) uiPtrAddr )->dwHdrSize != sizeof(LoLObjHeaders) + dwValueA * sizeof(LoLObjectSectionDirectory) ||
+        !LOL_OBJECT_CHECK_RANGE( LOL_ZERO, ((LoLObjHeaders *) uiPtrAddr)->dwHdrSize, lol_buffer_size(pObjCode) )
     )
         return LOL_FALSE;
 
     dwValueE = LOL_ZERO;
     dwValueC = LOL_ZERO;
-    dwValueB = ( (LoLObjHeaders *) qwPtr )->dwHdrSize;
-    qwPtr += sizeof( LoLObjHeaders );
+    dwValueB = ( (LoLObjHeaders *) uiPtrAddr )->dwHdrSize;
+    uiPtrAddr += sizeof( LoLObjHeaders );
 
     while ( dwValueA-- ) {
-        dwValueF = 1u << ( ((LoLObjectSectionDirectory *) qwPtr)->dwType - 1 );
+        if (
+            ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType < (LoLDWord) LOL_SECTION_STRINGS ||
+            ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType > (LoLDWord) LOL_SECTION_CODE 
+        )
+            return LOL_FALSE;
+
+        dwValueF = 1u << ( ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType - 1 );
         if ( dwValueE & dwValueF )
             return LOL_FALSE;
         dwValueE |= dwValueF;
 
-        if ( ((LoLObjectSectionDirectory *) qwPtr)->dwType > (LoLQWord) LOL_SECTION_CODE )
+        if (
+            lol_object_section_record_size( ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType ) != ((LoLObjectSectionDirectory *) uiPtrAddr)->dwRecordSize ||
+            dwValueB != ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff || 
+            !LOL_OBJECT_CHECK_RANGE( dwValueB, ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize, lol_buffer_size(pObjCode) )
+        )
             return LOL_FALSE;
 
-        if ( dwValueB != ((LoLObjectSectionDirectory *) qwPtr)->dwOff || dwValueB > lol_buffer_size(pObjCode) )
-            return LOL_FALSE;
-
-        if ( ((LoLObjectSectionDirectory *) qwPtr)->dwType == (LoLQWord) LOL_SECTION_CODE ) {
-            dwValueC = ( (LoLObjectSectionDirectory *) qwPtr )->dwOff;
-            dwValueD = ( (LoLObjectSectionDirectory *) qwPtr )->dwNumberOfRecords;
+        if ( ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType == (LoLQWord) LOL_SECTION_CODE ) {
+            dwValueC = ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwOff;
+            dwValueD = ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwNumberOfRecords;
         }
 
-        dwValueB += LOL_OBJECT_ALIGN_UP(
-            (LoLDWord)( (LoLObjectSectionDirectory *) qwPtr )->qwSize,
-            LOL_OBJECT_ALIGNMENT
-        );
+        else if ( ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType == (LoLDWord) LOL_SECTION_STRINGS ) {
+            if ( !lol_object_check_strings(
+                pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff, 
+                ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize, 
+                ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords
+            ) )
+                return LOL_FALSE;
+        }
 
-        qwPtr += sizeof( LoLObjectSectionDirectory );
+        else if ( ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType == (LoLDWord) LOL_SECTION_CONSTANTS ) {
+            if ( !lol_object_check_constants(
+                pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff, 
+                ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize, 
+                ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords
+            ) )
+                return LOL_FALSE;
+        }
+
+        else if ( (LoLQWord) ((LoLObjectSectionDirectory *) uiPtrAddr)->dwRecordSize * ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords != ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize )
+            return LOL_FALSE;
+
+        if ( dwValueA ) { 
+            if (
+                !LOL_OBJECT_CHECK_ALIGN( ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize ) ||
+                !LOL_OBJECT_CHECK_RANGE(
+                    ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwOff,
+                    LOL_OBJECT_ALIGN_UP( ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize, LOL_OBJECT_ALIGNMENT ),
+                    lol_buffer_size( pObjCode )
+                )
+            )
+                return LOL_FALSE;
+
+            dwValueB += LOL_OBJECT_ALIGN_UP(
+                ( (LoLObjectSectionDirectory *) uiPtrAddr )->qwSize,
+                LOL_OBJECT_ALIGNMENT
+            );
+
+            uiPtrAddr += sizeof( LoLObjectSectionDirectory );            
+        }
+
+        else if ( (LoLQWord) ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff + ((LoLObjectSectionDirectory *) uiPtrAddr)->qwSize != lol_buffer_size(pObjCode) )
+            return LOL_FALSE;
+
     }
 
     if ( dwValueC ) {
         if ( (LoLQWord) dwValueD * LOL_BYTECODE_INSTRUCTION_SIZE > lol_buffer_size(pObjCode) - dwValueC )
             return LOL_FALSE;
 
-        qwPtr = (LoLQWord) pObjCode->p + dwValueC;
+        uiPtrAddr = (LoLAddr) pObjCode->p + dwValueC;
 
         while ( dwValueD-- ) {
-            if ( *((LoLByte *) qwPtr) > (LoLByte) LOL_OP_DUP2 )
+            if ( *((LoLByte *) uiPtrAddr) > (LoLByte) LOL_OP_DUP2 )
                 return LOL_FALSE;
 
-            qwPtr += LOL_BYTECODE_INSTRUCTION_SIZE;
+            uiPtrAddr += LOL_BYTECODE_INSTRUCTION_SIZE;
         }
     }
 
+    /* TODO: Validates cross-references and index consistency across all object-file sections.
+        Ensures referenced records, symbols, strings, modules, and bytecode ranges are valid. */
     return LOL_TRUE;
 }
 
@@ -372,24 +611,24 @@ static LoLVoid lol_object_print_table(LoLPtr pArr, LoLDWord dwCount, LoLVoid (*p
 }
 
 static LoLVoid lol_object_print_directories(LoLPtr pDirs, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
-    LoLQWord qwPtr;
+    LoLAddr uiPtrAddr;
 
     if ( n < 5 )
         return;
 
-    qwPtr = (LoLQWord) pDirs;
+    uiPtrAddr = (LoLAddr) pDirs;
     
     while ( dwCount-- ) {
         printf(
             "%-*u 0x%-*x %-*u %-*u %-*llu\n",
-            p[0], ( (LoLObjectSectionDirectory *) qwPtr )->dwType,
-            p[1], ( (LoLObjectSectionDirectory *) qwPtr )->dwOff,
-            p[2], ( (LoLObjectSectionDirectory *) qwPtr )->dwNumberOfRecords,
-            p[3], ( (LoLObjectSectionDirectory *) qwPtr )->dwRecordSize,
-            p[4], ( (LoLObjectSectionDirectory *) qwPtr )->qwSize
+            p[0], ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwType,
+            p[1], ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwOff,
+            p[2], ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwNumberOfRecords,
+            p[3], ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwRecordSize,
+            p[4], ( (LoLObjectSectionDirectory *) uiPtrAddr )->qwSize
         );
 
-        qwPtr += sizeof( LoLObjectSectionDirectory );
+        uiPtrAddr += sizeof( LoLObjectSectionDirectory );
     }
 }
 
@@ -413,53 +652,53 @@ static LoLVoid lol_object_print_strings(LoLPtr pStrings, LoLDWord dwCount, LoLDW
 
 static LoLVoid lol_object_print_constants(LoLPtr pConstants, LoLDWord dwCount, LoLDWord *p, LoLDWord n) {
 
-    LoLQWord qwPtr;
+    LoLAddr uiPtrAddr;
 
     if ( n < 3 )
         return;
 
-    qwPtr = (LoLQWord) pConstants;
+    uiPtrAddr = (LoLAddr) pConstants;
 
     while ( dwCount-- ) {
         
-        switch ( (LoLConstantType)((LoLObjConstant *) qwPtr)->dwType )
+        switch ( (LoLConstantType)((LoLObjConstant *) uiPtrAddr)->dwType )
         {
         case LOL_CONST_INT:
-            printf( "%-*s %-*u %-*llu\n", p[0], "Integer", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], *(LoLQWord *)((LoLObjConstant *) qwPtr)->payload );
+            printf( "%-*s %-*u %-*llu\n", p[0], "Integer", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen, p[2], *(LoLQWord *)((LoLObjConstant *) uiPtrAddr)->payload );
             break;
         case LOL_CONST_FLOAT:
-            printf( "%-*s %-*u %-*.*f\n", p[0], "Float", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], 2, *(LoLFloat *)((LoLObjConstant *) qwPtr)->payload );
+            printf( "%-*s %-*u %-*.*f\n", p[0], "Float", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen, p[2], 2, *(LoLFloat *)((LoLObjConstant *) uiPtrAddr)->payload );
             break;
         case LOL_CONST_BYTES:
-            printf( "%-*s %-*u ", p[0], "Bytes", p[1], ((LoLObjConstant *) qwPtr)->dwLen );
-            for ( unsigned i = 0; i < ((LoLObjConstant *) qwPtr)->dwLen && i < 8; i++ )
-                printf( "\\x%X", ((LoLObjConstant *) qwPtr)->payload[i] );
-            if ( ((LoLObjConstant *) qwPtr)->dwLen >= 8 )
+            printf( "%-*s %-*u ", p[0], "Bytes", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen );
+            for ( unsigned i = 0; i < ((LoLObjConstant *) uiPtrAddr)->dwLen && i < 8; i++ )
+                printf( "\\x%X", ((LoLObjConstant *) uiPtrAddr)->payload[i] );
+            if ( ((LoLObjConstant *) uiPtrAddr)->dwLen >= 8 )
                 printf( "..." );
             putchar( '\n' );
             break;
         case LOL_CONST_STRING:
-            printf( "%-*s %-*u %-*s\n", p[0], "String", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], (LoLStr)((LoLObjConstant *) qwPtr)->payload );
+            printf( "%-*s %-*u %-*s\n", p[0], "String", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen, p[2], (LoLStr)((LoLObjConstant *) uiPtrAddr)->payload );
             break;
         case LOL_CONST_NOTHING:
-            printf( "%-*s %-*u\n", p[0], "Nothing", p[1], ((LoLObjConstant *) qwPtr)->dwLen );
+            printf( "%-*s %-*u\n", p[0], "Nothing", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen );
             break;
         case LOL_CONST_BOOL:
-            printf( "%-*s %-*u %-*s\n", p[0], "Bool", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], *(LoLBool *)((LoLObjConstant *) qwPtr)->payload ? "True" : "False" );
+            printf( "%-*s %-*u %-*s\n", p[0], "Bool", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen, p[2], *(LoLBool *)((LoLObjConstant *) uiPtrAddr)->payload ? "True" : "False" );
             break;
         case LOL_CONST_LIST:
-            printf( "%-*s %-*u %-*s\n", p[0], "List", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], "[...]" );
+            printf( "%-*s %-*u %-*s\n", p[0], "List", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen, p[2], "[...]" );
             break;
         case LOL_CONST_MAP:
-            printf( "%-*s %-*u %-*s\n", p[0], "Map", p[1], ((LoLObjConstant *) qwPtr)->dwLen, p[2], "{...}" );
+            printf( "%-*s %-*u %-*s\n", p[0], "Map", p[1], ((LoLObjConstant *) uiPtrAddr)->dwLen, p[2], "{...}" );
             break;
         
         default:
             break;
         }
 
-        qwPtr += LOL_OBJECT_ALIGN_UP(
-            sizeof( LoLObjConstant ) + ( (LoLObjConstant *) qwPtr )->dwLen,
+        uiPtrAddr += LOL_OBJECT_ALIGN_UP(
+            sizeof( LoLObjConstant ) + ( (LoLObjConstant *) uiPtrAddr )->dwLen,
             LOL_OBJECT_ALIGNMENT
         );
     }
@@ -788,18 +1027,21 @@ static LoLVoid lol_object_print_code(LoLPtr pCode, LoLDWord dwCount, LoLDWord *p
 }
 
 LoLVoid lol_object_print(LoLBuffer *pObjCode) {
-    LoLQWord qwPtr;
+    LoLAddr uiPtrAddr;
     LoLDWord dwValA;
 
-    qwPtr = (LoLQWord) pObjCode->p;
+    uiPtrAddr = (LoLAddr) pObjCode->p;
 
     puts( "------------------------------------------------------------------------" );
-    printf( "SIGNATURE          : %4s\n", (LoLStr) qwPtr );
-    printf( "OBJECT SIZE        : %ldB\n", ((LoLObjHeaders *) qwPtr)->qwObjSize );
-    printf( "ENTRY MODULE INDEX : %d\n", ((LoLObjHeaders *) qwPtr)->dwEntryModuleIdx );
-    printf( "HEADER SIZE        : %d\n", ((LoLObjHeaders *) qwPtr)->dwHdrSize );
-    printf( "NUMBER OF SECTIONS : %d\n", ((LoLObjHeaders *) qwPtr)->dwNumberOfSections );
-    printf( "FLAGS              : 0x%x\n", ((LoLObjHeaders *) qwPtr)->dwFlags );
+    printf( "SIGNATURE          : %4s\n", (LoLStr) uiPtrAddr );
+    printf( "OBJECT SIZE        : %ldB\n", ((LoLObjHeaders *) uiPtrAddr)->qwObjSize );
+    printf( "ENTRY MODULE INDEX : %d\n", ((LoLObjHeaders *) uiPtrAddr)->dwEntryModuleIdx );
+    printf( "HEADER SIZE        : %d\n", ((LoLObjHeaders *) uiPtrAddr)->dwHdrSize );
+    printf( "NUMBER OF SECTIONS : %d\n", ((LoLObjHeaders *) uiPtrAddr)->dwNumberOfSections );
+    printf( "FLAGS              : 0x%x\n", ((LoLObjHeaders *) uiPtrAddr)->dwFlags );
+    printf( "VERSION            : %d.%d\n", ((LoLObjHeaders *) uiPtrAddr)->wMajorVersion, ((LoLObjHeaders *) uiPtrAddr)->wMinorVesion );
+    printf( "TARGTED ISA        : 0x%x\n", ((LoLObjHeaders *) uiPtrAddr)->dwTargetedIsaVersion );
+    printf( "TARGTED VM         : 0x%x\n", ((LoLObjHeaders *) uiPtrAddr)->dwTargetedVmVersion );
     puts( "------------------------------------------------------------------------" );
 
     // printf(
@@ -819,30 +1061,30 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
     // while ( dwValA-- ) {
     //     printf(
     //         "%-10u 0x%-12x %-20u %-16u %-16llu\n",
-    //         ( (LoLObjectSectionDirectory *) qwPtr )->dwType,
-    //         ( (LoLObjectSectionDirectory *) qwPtr )->dwOff,
-    //         ( (LoLObjectSectionDirectory *) qwPtr )->dwNumberOfRecords,
-    //         ( (LoLObjectSectionDirectory *) qwPtr )->dwRecordSize,
-    //         ( (LoLObjectSectionDirectory *) qwPtr )->qwSize
+    //         ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwType,
+    //         ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwOff,
+    //         ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwNumberOfRecords,
+    //         ( (LoLObjectSectionDirectory *) uiPtrAddr )->dwRecordSize,
+    //         ( (LoLObjectSectionDirectory *) uiPtrAddr )->qwSize
     //     );
 
-    //     qwPtr += sizeof( LoLObjectSectionDirectory );
+    //     uiPtrAddr += sizeof( LoLObjectSectionDirectory );
     // }
 
-    dwValA = ((LoLObjHeaders *) qwPtr)->dwNumberOfSections;
-    qwPtr += sizeof( LoLObjHeaders );
+    dwValA = ((LoLObjHeaders *) uiPtrAddr)->dwNumberOfSections;
+    uiPtrAddr += sizeof( LoLObjHeaders );
     lol_object_print_table(
-        (LoLPtr) qwPtr, dwValA, lol_object_print_directories, 
+        (LoLPtr) uiPtrAddr, dwValA, lol_object_print_directories, 
         5, "Type", "Offset", "NumRecords", "RecordSize", "Size"
     );
     puts( "------------------------------------------------------------------------\n\n" );
 
     while ( dwValA-- ) {
-        switch ( (LoLObjectSectionType) ((LoLObjectSectionDirectory *) qwPtr)->dwType ) {
+        switch ( (LoLObjectSectionType) ((LoLObjectSectionDirectory *) uiPtrAddr)->dwType ) {
         case LOL_SECTION_STRINGS:
             puts( ".STRINGS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_strings, 
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_strings, 
                 3, "Offset", "Length", "String"
             );
             break;
@@ -850,7 +1092,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CONSTANTS:
             puts( ".CONSTANTS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_constants, 
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_constants, 
                 3, "Type", "Length", "Payload"
             );
             break;
@@ -858,7 +1100,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_FUNCTIONS:
             puts( ".FUNCTIONS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_functions, 
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_functions, 
                 9, "SymIdx", "NameOff", "CodeOff", "CodeSize", "Arity", "LocalCount", "Flags", "FirstParam", "ParameterCount"
             );
             break;
@@ -866,7 +1108,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_GLOBALS:
             puts( ".GLOBALS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_globals,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_globals,
                 4, "SymIdx", "NameOff", "Type", "InitializerIdx" 
             );
             break;
@@ -874,7 +1116,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CLASSES:
             puts( ".CLASSES" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_classes,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_classes,
                 13, "Idx", "SymIdx", "NameOff", "ModuleIdx", "Flags", "FField", "NFields", 
                 "FMethod", "NMethods", "FBase", "NBases", "FInterface", "NInterfaces" 
             );
@@ -883,7 +1125,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CLASS_FIELDS:
             puts( ".CLASS_FIELDS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_fields,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_class_fields,
                 6, "Idx", "OwnerClassIdx", "NameOff", "Flags", "TypeIdx", "InitializerIdx" 
             );
             break;
@@ -891,7 +1133,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CLASS_METHODS:
             puts( ".CLASS_METHODS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_methods,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_class_methods,
                 5, "Idx", "OwnerClassIdx", "NameOff", "FuncIdx", "Flags" 
             );
             break;
@@ -899,7 +1141,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CLASS_BASES:
             puts( ".CLASS_BASES" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_bases,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_class_bases,
                 1, "ClassIdx"
             );
             break;
@@ -907,7 +1149,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_INTERFACES:
             puts( ".INTERFACES" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_ifaces,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_ifaces,
                 5, "SymIdx", "NameOff", "Flags", "FirstMethod", "NumberOfMethods" 
             );
             break;
@@ -915,7 +1157,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_INTERFACE_METHODS:
             puts( ".INTERFACE_METHODS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_iface_methods,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_iface_methods,
                 4, "Idx",  "NameOff", "Flags", "ParameterCount" 
             );
             break;
@@ -923,7 +1165,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CLASS_INTERFACES:
             puts( ".CLASS_INTERFACES" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_class_ifaces,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_class_ifaces,
                 1, "InterfaceIdx"
             );
             break;
@@ -931,7 +1173,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_IMPORTS:
             puts( ".IMPORTS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_imports,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_imports,
                 4, "SymIdx", "NameOff", "SymbolType", "Flags" 
             );
             break;
@@ -939,7 +1181,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_EXPORTS:
             puts( ".EXPORTS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_exports,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_exports,
                 4, "SymIdx", "NameOff", "SymbolType", "Visibility" 
             );
             break;
@@ -947,7 +1189,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_SYMBOLS:
             puts( ".SYMBOLS" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_symbols,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_symbols,
                 7, "SymIdx", "NameOff", "Type    ", "Visibility", "Flags", "DefIdx", "ModuleIdx" 
             );
             break;
@@ -955,7 +1197,7 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_MODULES:
             puts( ".MODULES" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_modules,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_modules,
                 3, "Idx", "NameOff", "Flags"
             );
             break;
@@ -963,14 +1205,14 @@ LoLVoid lol_object_print(LoLBuffer *pObjCode) {
         case LOL_SECTION_CODE:
             puts( ".CODE" );
             lol_object_print_table(
-                (LoLPtr) ((LoLQWord) pObjCode->p + ((LoLObjectSectionDirectory *) qwPtr)->dwOff), ((LoLObjectSectionDirectory *) qwPtr)->dwNumberOfRecords, lol_object_print_code,
+                (LoLPtr) ((LoLAddr) pObjCode->p + ((LoLObjectSectionDirectory *) uiPtrAddr)->dwOff), ((LoLObjectSectionDirectory *) uiPtrAddr)->dwNumberOfRecords, lol_object_print_code,
                 2, "Offset", "Instruction       " 
             );
             break;
         }
 
         putchar( '\n' );
-        qwPtr += sizeof( LoLObjectSectionDirectory );
+        uiPtrAddr += sizeof( LoLObjectSectionDirectory );
     }
     
 }

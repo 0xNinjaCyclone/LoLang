@@ -7,6 +7,7 @@
 #include "lolang.h"
 
 static LoLCompileStatus lol_compiler_node_compile(LoLCompileContext *pCtx, TreeNode *pAstNode);
+static LoLDWord lol_compiler_local_find(LoLCompileContext *pCtx, LoLStr szStr);
 
 static LoLVoid lol_compiler_raise(LoLCompiler *pCompiler, TreeNode *pNode, LoLStr szErr) {
     LoLCompilerErr err;
@@ -120,7 +121,11 @@ static LoLDWord lol_compiler_str_intern(LoLCompiler *pCompiler, LoLStr szStr) {
     return lol_compiler_str_2off( pCompiler, szStr );
 }
 
-static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwModuleIdx) {
+static LoLBool lol_compiler_symbol_is_scoped(LoLSymbolType type) {
+    return (LoLBool) ( type == LOL_SYMBOL_LOCAL || type == LOL_SYMBOL_PARAMETER );
+}
+
+static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwModuleIdx, LoLDWord dwDefIdx) {
     LoLObjSym *pSym;
     LoLDWord dwOff;
 
@@ -129,7 +134,12 @@ static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymNam
     if ( dwOff != LOL_OBJECT_NO_INDEX && (pSym = (LoLObjSym *) llist_getitem(pCompiler->pSymbols)) )
         do {
 
-            if ( pSym->wKind == (LoLWord) type && pSym->dwModuleIdx == dwModuleIdx && dwOff == pSym->dwNameOff )
+            if (
+                pSym->wKind == (LoLWord) type &&
+                pSym->dwModuleIdx == dwModuleIdx &&
+                dwOff == pSym->dwNameOff &&
+                ( !lol_compiler_symbol_is_scoped(type) || pSym->dwDefIdx == dwDefIdx )
+            )
                 return pSym->dwIdx;
 
         } while ( pSym = (LoLObjSym *) llist_next(pCompiler->pSymbols) );
@@ -140,7 +150,7 @@ static LoLDWord lol_compiler_symbol_find(LoLCompiler *pCompiler, LoLStr szSymNam
 static LoLDWord lol_compiler_symbol_add(LoLCompiler *pCompiler, LoLStr szSymName, LoLSymbolType type, LoLDWord dwDefIdx, LoLDWord dwModuleIdx, LoLWord wVisibility, LoLDWord dwFlags) {
     LoLObjSym symbol = { LOL_ZERO };
 
-    if ( (symbol.dwIdx = lol_compiler_symbol_find(pCompiler, szSymName, type, dwModuleIdx)) != LOL_OBJECT_NO_INDEX )
+    if ( (symbol.dwIdx = lol_compiler_symbol_find(pCompiler, szSymName, type, dwModuleIdx, dwDefIdx)) != LOL_OBJECT_NO_INDEX )
         return symbol.dwIdx;
     
     symbol.dwIdx = llist_size( pCompiler->pSymbols );
@@ -155,6 +165,30 @@ static LoLDWord lol_compiler_symbol_add(LoLCompiler *pCompiler, LoLStr szSymName
         return LOL_OBJECT_NO_INDEX;
 
     return symbol.dwIdx;
+}
+
+static LoLDWord lol_compiler_param_add(LoLCompileContext *pCtx, LoLStr szName) {
+    LoLocal local;
+
+    if ( lol_compiler_local_find(pCtx, szName) != LOL_OBJECT_NO_INDEX ) {
+        lol_compiler_raise(pCtx->pCompiler, LOL_NULL, "duplicate parameter name");
+        return LOL_OBJECT_NO_INDEX;
+    }
+
+    local.dwSlot = pCtx->dwNextLocal;
+    if ( !(local.szName = lol_strdup(szName, strlen(szName))) )
+        return LOL_OBJECT_NO_INDEX;
+
+    if ( !LOL_COMPILER_LIST_PUSH(pCtx->pLocals, local) ) {
+        free( local.szName );
+        return LOL_OBJECT_NO_INDEX;
+    }
+
+    pCtx->dwNextLocal++;
+    if ( lol_compiler_symbol_add(pCtx->pCompiler, local.szName, LOL_SYMBOL_PARAMETER, pCtx->dwFunctionIdx, LOL_ZERO, LOL_ZERO, local.dwSlot) == LOL_OBJECT_NO_INDEX )
+        return LOL_OBJECT_NO_INDEX;
+
+    return local.dwSlot;
 }
 
 static LoLDWord lol_compiler_local_find(LoLCompileContext *pCtx, LoLStr szStr) {
@@ -431,7 +465,7 @@ static LoLDWord lol_compiler_import_add(LoLCompiler *pCompiler, LoLStr szName, L
     LoLObjImport import;
     LoLDWord dwIdxA, dwIdxB;
 
-    if ( (dwIdxA = lol_compiler_symbol_find(pCompiler, szName, type, dwModuleIdx)) != LOL_OBJECT_NO_INDEX ) {
+    if ( (dwIdxA = lol_compiler_symbol_find(pCompiler, szName, type, dwModuleIdx, LOL_ZERO)) != LOL_OBJECT_NO_INDEX ) {
         if ( (dwIdxB = lol_compiler_import_find(pCompiler, dwIdxA)) != LOL_OBJECT_NO_INDEX )
             return dwIdxB;
     }
@@ -739,7 +773,6 @@ static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, T
         goto FUNC_FAIL;
 
     dwIdx = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
-    dwArity = LOL_ZERO;
     pBody = LOL_NULL;
 
     for ( unsigned idx = 1; idx < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); idx++ ) {
@@ -750,10 +783,8 @@ static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, T
             continue;
 
         if ( pLoLNode->kind == N_IDENT ) {
-            if ( lol_compiler_local_add(&ctx, (LoLStr) pLoLNode->value, LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+            if ( lol_compiler_param_add(&ctx, (LoLStr) pLoLNode->value) == LOL_OBJECT_NO_INDEX )
                 goto FUNC_FAIL;
-            
-            dwArity++;
         }
 
         else if ( pLoLNode->kind == N_BLOCK )
@@ -763,6 +794,7 @@ static LoLCompileStatus lol_compiler_function_compile(LoLCompileContext *pCtx, T
             goto FUNC_FAIL;
     }
 
+    dwArity = ctx.dwNextLocal;
     if ( dwArity > UINT16_MAX ) {
         lol_compiler_raise( pCtx->pCompiler, pAstNode, "Function parameter count exceeds the object format limit" );
         goto FUNC_FAIL;
@@ -841,7 +873,7 @@ static LoLBool lol_compiler_class_inherits(LoLCompiler *pCompiler, LoLDWord dwCl
 static LoLDWord lol_compiler_class_find(LoLCompiler *pCompiler, LoLStr szClsName, LoLDWord dwModuleIdx) {
     LoLDWord dwIdx;
 
-    if ( (dwIdx = lol_compiler_symbol_find(pCompiler, szClsName, LOL_SYMBOL_CLASS, dwModuleIdx)) == LOL_OBJECT_NO_INDEX )
+    if ( (dwIdx = lol_compiler_symbol_find(pCompiler, szClsName, LOL_SYMBOL_CLASS, dwModuleIdx, LOL_ZERO)) == LOL_OBJECT_NO_INDEX )
         return LOL_OBJECT_NO_INDEX;
 
     for ( LoLObjClass *pCls = (LoLObjClass *) llist_getitem(pCompiler->pClasses); pCls; pCls = (LoLObjClass *) llist_next(pCompiler->pClasses) )
@@ -1146,17 +1178,22 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
     pFunc->dwFlags |= ((method.dwFlags & LOL_MOD_STATIC) ? LOL_FUNC_FLAG_STATIC : LOL_ZERO) | ((method.dwFlags & LOL_MOD_ABSTRACT) ? LOL_FUNC_FLAG_ABSTRACT : LOL_ZERO);
 
     if ( pFunc->dwFlags & LOL_FUNC_FLAG_ABSTRACT ) {
-        dwArity = 1;
-        pFunc->dwFirstParam = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
 
-        if ( lol_compiler_symbol_add(pCtx->pCompiler, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls": "this", LOL_SYMBOL_PARAMETER, method.dwFuncIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) == LOL_OBJECT_NO_INDEX )
+        memset( &ctx, LOL_ZERO, sizeof(ctx) );
+        ctx.pCompiler = pCtx->pCompiler;
+        ctx.pLocals = llist_init();
+        ctx.dwFunctionIdx = method.dwFuncIdx;
+        if ( !ctx.pLocals )
             return LoLCompileInternalError;
 
+        pFunc->dwFirstParam = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
+
+        if ( lol_compiler_param_add(&ctx, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls": "this") == LOL_OBJECT_NO_INDEX )
+            goto ABSTRACT_FAIL;
+
         if ( !(pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ) {
-            if ( lol_compiler_symbol_add(pCtx->pCompiler, "base", LOL_SYMBOL_PARAMETER, method.dwFuncIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) == LOL_OBJECT_NO_INDEX )
-                goto METHOD_FAIL;
-    
-            dwArity++;
+            if ( lol_compiler_param_add(&ctx, "base") == LOL_OBJECT_NO_INDEX )
+                goto ABSTRACT_FAIL;
         }
 
         for ( unsigned i = LOL_ZERO; i < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); i++ ) 
@@ -1164,16 +1201,14 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
                 ( pChild = LOL_COMPILER_NODE_CHILD_AT(pAstNode, i) ) &&
                 ( pLoLNode = LOL_COMPILER_NODE_GET(pChild) ) &&
                 pLoLNode->kind == N_IDENT
-            ) {
-                if ( lol_compiler_symbol_add(pCtx->pCompiler, (LoLStr) pLoLNode->value, LOL_SYMBOL_PARAMETER, method.dwFuncIdx, LOL_ZERO, LOL_ZERO, LOL_ZERO) == LOL_OBJECT_NO_INDEX )
-                    return LoLCompileInternalError;
+            )
+                if ( lol_compiler_param_add(&ctx, (LoLStr) pLoLNode->value) == LOL_OBJECT_NO_INDEX )
+                    goto ABSTRACT_FAIL;
 
-                dwArity++;
-            }
-        
+        dwArity = ctx.dwNextLocal;
         if ( dwArity > UINT16_MAX ) {
             lol_compiler_raise( pCtx->pCompiler, pAstNode, "Method parameter count exceeds the object format limit" );
-            return LoLCompileInternalError;
+            goto ABSTRACT_FAIL;
         }
 
         pFunc->wArity = (LoLWord) dwArity;
@@ -1182,8 +1217,13 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
         pFunc->dwCodeOff = LOL_OBJECT_NO_INDEX;
         pFunc->dwCodeSize = 0;
         pFunc->dwFlags |= LOL_FUNC_FLAG_ABSTRACT | LOL_FUNC_FLAG_DEFINED;
+        lol_compiler_context_done( &ctx );
 
         return LOL_COMPILER_LIST_PUSH( pCtx->pCompiler->pClassMethods, method ) ? LoLCompileSuccess : LoLCompileInternalError;
+
+ABSTRACT_FAIL:
+        lol_compiler_context_done( &ctx );
+        return LoLCompileInternalError;
     }
 
     memset( &ctx, LOL_ZERO, sizeof(ctx) );
@@ -1198,17 +1238,14 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
         goto METHOD_FAIL;
 
     dwIdx = (LoLDWord) llist_size( pCtx->pCompiler->pSymbols );
-    dwArity = 1;
     pBody = LOL_NULL;
 
-    if ( lol_compiler_local_add(&ctx, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls": "this", LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+    if ( lol_compiler_param_add(&ctx, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls": "this") == LOL_OBJECT_NO_INDEX )
         goto METHOD_FAIL;
 
     if ( !(pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ) {
-        if ( lol_compiler_local_add(&ctx, "base", LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+        if ( lol_compiler_param_add(&ctx, "base") == LOL_OBJECT_NO_INDEX )
             goto METHOD_FAIL;
-
-        dwArity++;
     }
 
     for ( unsigned idx = LOL_ZERO; idx < LOL_COMPILER_NODE_CHILD_COUNT(pAstNode); idx++ ) {
@@ -1219,10 +1256,8 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
             continue;
 
         if ( pLoLNode->kind == N_IDENT ) {
-            if ( lol_compiler_local_add(&ctx, (LoLStr) pLoLNode->value, LOL_SYMBOL_PARAMETER) == LOL_OBJECT_NO_INDEX )
+            if ( lol_compiler_param_add(&ctx, (LoLStr) pLoLNode->value) == LOL_OBJECT_NO_INDEX )
                 goto METHOD_FAIL;
-            
-            dwArity++;
         }
 
         else if ( pLoLNode->kind == N_BLOCK )
@@ -1232,6 +1267,7 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
             goto METHOD_FAIL;
     }
 
+    dwArity = ctx.dwNextLocal;
     if ( dwArity > UINT16_MAX ) {
         lol_compiler_raise( pCtx->pCompiler, pAstNode, "Method parameter count exceeds the object format limit" );
         goto METHOD_FAIL;
