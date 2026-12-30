@@ -216,11 +216,15 @@ static TreeNode *lol_parser_if(LoLParser *pParser, Tree *pLoLAst, TreeNode *pAst
     /* Check else and else if */
     if ( pParser->pCur->type == TOK_ELSE ) {
         PARSER_NEXT( pParser );
-        if ( pParser->pCur->type == TOK_LBRACE )
-            lol_parser_block( pParser, pLoLAst, pNode );
+        if ( pParser->pCur->type == TOK_LBRACE ) {
+            if ( !lol_parser_block(pParser, pLoLAst, pNode) )
+                return LOL_NULL;
+        }
 
-        else if ( pParser->pCur->type == TOK_IF )
-            lol_parser_if( pParser, pLoLAst, pNode );
+        else if ( pParser->pCur->type == TOK_IF ) {
+            if ( !lol_parser_if(pParser, pLoLAst, pNode) )
+                return LOL_NULL;
+        }
 
         else {
             /* ?? */
@@ -482,7 +486,6 @@ static TreeNode *lol_parser_oop_method_decl(LoLParser *pParser, Tree *pLoLAst, T
 static TreeNode *lol_parser_oop_iface(LoLParser *pParser, Tree *pLoLAst, TreeNode *pAstNode) {
     LoLNode *pLoLNode;
     TreeNode *pNode;
-    TreeNode *pChild;
     LoLDWord fModifiers;
 
     PARSER_NEXT( pParser );
@@ -522,6 +525,11 @@ static TreeNode *lol_parser_oop_iface(LoLParser *pParser, Tree *pLoLAst, TreeNod
                 return LOL_NULL;
             }
         }
+
+    if ( pParser->pCur->type != TOK_RBRACE ) {
+        lol_err_register( pParser, pParser->pCur, "expected '}' to close interface body" );
+        return LOL_NULL;
+    }
 
     PARSER_NEXT( pParser );
     return pNode;
@@ -766,6 +774,11 @@ static TreeNode *lol_parser_oop_class(LoLParser *pParser, Tree *pLoLAst, TreeNod
                 return LOL_NULL;
             }
         }
+
+    if ( pParser->pCur->type != TOK_RBRACE ) {
+        lol_err_register( pParser, pParser->pCur, "expected '}' to close class body" );
+        return LOL_NULL;
+    }
 
     PARSER_NEXT( pParser );
     return pNode;

@@ -9,18 +9,25 @@ LoLBytes lol_readfile(LoLCStr szFName, LoLQWord *pqwSize) {
     if ( !(fp = fopen(szFName, "rb")) )
         return LOL_NULL;
 
-    fseek( fp, 0L, SEEK_END );
+    pBuff = LOL_NULL;
+
+    if ( fseek(fp, 0L, SEEK_END) != LOL_ZERO )
+        goto READFILE_CLEANUP;
+
     qwSize = ftell( fp );
-    fseek( fp, 0L, SEEK_SET );
+
+    if ( ((LoLSQWord) qwSize) <= LOL_ZERO || fseek(fp, 0L, SEEK_SET) != LOL_ZERO )
+        goto READFILE_CLEANUP;;
 
     if ( pBuff = (LoLBytes) malloc(qwSize) )
         fread( pBuff, qwSize, 1, fp );
-
-    fclose( fp );
     
+READFILE_CLEANUP:
+    fclose( fp );
+
     if ( pqwSize )
         ( *pqwSize ) = qwSize;
-        
+
     return pBuff;
 }
 
@@ -272,7 +279,9 @@ LoLQWord lol_buffer_size(LoLBuffer *pBuf) {
 }
 
 LoLVoid lol_buffer_done(LoLBuffer **ppBuf) {
-    free( (*ppBuf)->p );
-    free( *ppBuf );
-    ( ppBuf ) = LOL_NULL;
+    if ( ppBuf && *ppBuf ) {
+        free( (*ppBuf)->p );
+        free( *ppBuf );
+        ( *ppBuf ) = LOL_NULL;
+    }
 }

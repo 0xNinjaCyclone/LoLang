@@ -482,7 +482,7 @@ static LoLCompileStatus lol_compiler_identifier_load(LoLCompileContext *pCtx, Lo
     if ( (dwIdx = lol_compiler_local_find(pCtx, szName)) != LOL_OBJECT_NO_INDEX )
         return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_LOCAL );
 
-    if ( (dwIdx = lol_compiler_global_add(pCtx->pCompiler, szName)) != LOL_OBJECT_NO_INDEX )
+    if ( (dwIdx = lol_compiler_global_find(pCtx->pCompiler, szName)) != LOL_OBJECT_NO_INDEX )
         return lol_compiler_emit( pCtx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_GLOBAL );
 
     return LoLCompileCodeGenerationError;
@@ -1258,8 +1258,8 @@ static LoLCompileStatus lol_compiler_class_method_compile(LoLCompileContext *pCt
             LOL_COMPILER_INST_AT( (&ctx), llist_size(ctx.pCode) - 1 )->code != LOL_OP_RETURN
         ) &&
             (
-                /* Return `this` object if the method has no return */
-                ( dwIdx = lol_compiler_local_find(&ctx, "this") ) == LOL_OBJECT_NO_INDEX ||
+                /* Return `this` (or `cls` for static methods) object if the method has no return */
+                ( dwIdx = lol_compiler_local_find(&ctx, (pFunc->dwFlags & LOL_FUNC_FLAG_STATIC) ? "cls" : "this") ) == LOL_OBJECT_NO_INDEX ||
                 lol_compiler_emit( &ctx, LOL_OP_LOAD, dwIdx, LOL_OPERAND_LOCAL ) != LoLCompileSuccess ||
                 lol_compiler_emit( &ctx, LOL_OP_RETURN, LOL_ZERO, LOL_ZERO ) != LoLCompileSuccess
             )
@@ -1707,13 +1707,11 @@ static LoLCompileStatus lol_compiler_assign_compile(LoLCompileContext *pCtx, Tre
         /* Load the identifier before applying the compound assignment. */
         if (
             kind != OP_NOTHING &&
-            !pCtx->bMain && 
-            ! ( /* Thanks to De Morgan's law. Don't panic, bro. Everything is logically correct. */
-                lol_compiler_local_add(pCtx, szName, LOL_SYMBOL_LOCAL) != LOL_OBJECT_NO_INDEX &&
-                ( s = lol_compiler_identifier_load(pCtx, szName) ) == LoLCompileSuccess
-            )
-        ) 
+            lol_compiler_identifier_load(pCtx, szName) != LoLCompileSuccess
+        ) {
+            lol_compiler_raise( pCtx->pCompiler, pTarget, "undefined identifier!" );
             return LoLCompileCodeGenerationError;
+        }
 
         /* Compile the value */
         if ( (s = lol_compiler_node_compile(pCtx, LOL_COMPILER_NODE_CHILD_AT(pAstNode, 1))) != LoLCompileSuccess )

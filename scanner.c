@@ -124,7 +124,7 @@ static LoLToken *lol_lexer_identifier(LoLexer *pLexer, LoLDWord dwLine, LoLQWord
 
     szPtr = pLexer->sBuff;
 
-    while ( LEXER_CANREAD(pLexer) && (isalnum(c = (unsigned char) LEXER_READ(pLexer)) || c == LEXER_USCORE) ) 
+    while ( LEXER_CANREAD(pLexer) && (isalnum(c = (LoLUChr) LEXER_READ(pLexer)) || c == LEXER_USCORE) ) 
         lol_lexer_walk( pLexer );
 
     wLen = pLexer->qwPos - qwPos;
@@ -161,53 +161,61 @@ static LoLToken *lol_lexer_bytes(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwPo
     if ( !LEXER_CANREAD(pLexer) || (c = LEXER_READ(pLexer)) != LEXER_OPENCBRACKET )
         return lol_lexer_err( pLexer, "Invalid bytes format (open brace expected)", dwLine, qwPos );
 
+    lol_lexer_walk( pLexer );
     if ( !(pBuf = lol_buffer_new(64)) )
         goto BYTES_FAIL;
 
     while ( LEXER_CANREAD(pLexer) ) {
-        lol_lexer_walk( pLexer );
-        lol_lexer_skip( pLexer );
-
-        if ( !LEXER_CANREAD(pLexer) || !(c = LEXER_READ(pLexer)) )
-            goto BYTES_FAIL;
-
-        if ( c == LEXER_CLOSECBRACKET )
-            break;
-
-        if ( c != LEXER_LF ) { 
-            if ( !isxdigit((unsigned char) c) ) 
-                goto BYTES_FAIL;
-
-            if ( (bValueB = lol_hex_value(c)) == 0xFF )
-                goto BYTES_FAIL;
-
-            bValueA = bValueB << 4;
-
-            lol_lexer_walk( pLexer );
-            lol_lexer_skip( pLexer );
-
-            if ( !LEXER_CANREAD(pLexer) )
-                goto BYTES_FAIL;
-
+        /* Allow whitespace, newlines, and comments between byte pairs. */
+        while ( LEXER_CANREAD(pLexer) ) {
             c = LEXER_READ( pLexer );
 
-            if ( isxdigit((unsigned char) c) ) {
-                if ( (bValueB = lol_hex_value(c)) == 0xFF )
-                    goto BYTES_FAIL;
-
-                bValueA |= bValueB;
+            if ( isspace((LoLUChr) c) ) {
                 lol_lexer_walk( pLexer );
-            } 
-            
-            else if ( c != LEXER_CLOSECBRACKET || !LEXER_ISWS(pLexer) )
-                goto BYTES_FAIL;
+                continue;
+            }
 
-            if ( !lol_buffer_append(pBuf, &bValueA, 1) )
-                goto BYTES_FAIL;
+            if ( c == LEXER_HASH ) {
+                while (
+                    LEXER_CANREAD(pLexer) &&
+                    (c = LEXER_READ(pLexer)) != LEXER_LF &&
+                    c != LEXER_CR
+                )
+                    lol_lexer_walk( pLexer );
+                continue;
+            }
 
-            if ( c == LEXER_CLOSECBRACKET )
-                break;
+            break;
         }
+
+        if ( !LEXER_CANREAD(pLexer) )
+            goto BYTES_FAIL;
+
+        c = LEXER_READ( pLexer );
+        if ( c == LEXER_CLOSECBRACKET ) {
+            lol_lexer_walk( pLexer );
+            return lol_lexer_mktok( pLexer, TOK_BYTES, pBuf, dwLine, qwPos );
+        }
+
+        if ( !isxdigit((LoLUChr) c) )
+            goto BYTES_FAIL;
+
+        if ( (bValueA = lol_hex_value(c)) == 0xFF )
+            goto BYTES_FAIL;
+
+        lol_lexer_walk( pLexer );
+
+        if ( !LEXER_CANREAD(pLexer) || !isxdigit((LoLUChr) (c = LEXER_READ(pLexer))) )
+            goto BYTES_FAIL;
+
+        if ( (bValueB = lol_hex_value(c)) == 0xFF )
+            goto BYTES_FAIL;
+
+        lol_lexer_walk( pLexer );
+
+        bValueA = (LoLByte) ( (bValueA << 4) | bValueB );
+        if ( !lol_buffer_append(pBuf, &bValueA, 1) )
+            goto BYTES_FAIL;
     }
 
     if ( !LEXER_CANREAD(pLexer) || LEXER_READ(pLexer) != LEXER_CLOSECBRACKET )
@@ -301,79 +309,149 @@ static LoLToken *lol_lexer_string(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwP
     return lol_lexer_mktok( pLexer, TOK_STRING, value, dwLine, qwPos );
 }
 
+static LoLBool lol_lexer_number_has_trailing(LoLexer *pLexer) {
+    LoLChr c;
+
+    if ( !LEXER_CANREAD(pLexer) )
+        return LOL_FALSE;
+
+    c = LEXER_READ( pLexer );
+    return (LoLBool) ( isalnum((LoLUChr) c) || c == LEXER_USCORE || c == LEXER_DOT );
+}
 
 static LoLToken *lol_lexer_number(LoLexer *pLexer, LoLDWord dwLine, LoLQWord qwPos) {
     LoLStr szNum;
     LoLStr szPtr;
-    LoLQWord value;
+    LoLStr szEnd;
+    LoLAddr value;
     LoLQWord qwLen = LOL_ZERO;
     LoLBool bFloat = LOL_FALSE;
     LoLChr c;
     LoLInt nBase = 10;
+    LoLBool bHasDigit = LOL_FALSE;
+
+    szNum = LOL_NULL;
+    szPtr = pLexer->sBuff;
+    c = LEXER_READ( pLexer );
 
     /* Support for different numeral systems */
-    if ( LEXER_CANREAD(pLexer) && LEXER_READ(pLexer) == '0' ) {
+    if ( c == '0' ) {
         lol_lexer_walk( pLexer );
+
         if ( LEXER_CANREAD(pLexer) ) {
             c = LEXER_READ( pLexer );
-            if ( isalpha((unsigned char)c) ) {
+
+            if ( c == 'b' || c == 'B' || c == 'x' || c == 'X' ) {
+                
+                nBase = (c == 'x' || c == 'X') ? 16 : 2;
                 lol_lexer_walk( pLexer );
-                switch( c ) {
-                case 'b':
-                case 'B':
-                    nBase = 2;
-                    break;
 
-                case 'x':
-                case 'X':
-                    nBase = 16;
-                    break;
+                while ( LEXER_CANREAD(pLexer) ) {
+                    c = LEXER_READ( pLexer );
 
-                default:
-                    return lol_lexer_err( pLexer, "Invalid Number System!", dwLine, qwPos );
+                    if (
+                        ( nBase == 16 && isxdigit((LoLUChr) c) ) ||
+                        ( nBase == 2 && (c == '0' || c == '1') )
+                    ) {
+                        bHasDigit = LOL_TRUE;
+                        lol_lexer_walk( pLexer );
+                    }
+
+                    else
+                        break;
                 }
+
+                if ( !bHasDigit || lol_lexer_number_has_trailing(pLexer) )
+                    return lol_lexer_err( pLexer, "Invalid number literal", dwLine, qwPos );
             }
 
-            else /* Octal starts with 0 in LoLang just like in C */
+            else if ( c == LEXER_DOT ) {
+                bFloat = LOL_TRUE;
+                lol_lexer_walk( pLexer );
+
+                if ( !LEXER_CANREAD(pLexer) || !isdigit((LoLUChr) LEXER_READ(pLexer)) )
+                    return lol_lexer_err( pLexer, "Invalid floating-point literal", dwLine, qwPos );
+
+                while ( LEXER_CANREAD(pLexer) && isdigit((LoLUChr) LEXER_READ(pLexer)) )
+                    lol_lexer_walk( pLexer );
+
+                if ( lol_lexer_number_has_trailing(pLexer) )
+                    return lol_lexer_err( pLexer, "Invalid number literal", dwLine, qwPos );
+            }
+
+            else if ( isdigit((LoLUChr) c) ) { /* Octal starts with 0 in LoLang just like in C. */
                 nBase = 8;
+
+                while ( LEXER_CANREAD(pLexer) && isdigit((LoLUChr) (c = LEXER_READ(pLexer))) ) {
+                    if ( c > '7' )
+                        return lol_lexer_err( pLexer, "Invalid digit in octal literal", dwLine, qwPos );
+
+                    lol_lexer_walk( pLexer );
+                }
+
+                if ( LEXER_CANREAD(pLexer) && LEXER_READ(pLexer) == LEXER_DOT )
+                    return lol_lexer_err( pLexer, "floats can't be used with non-decimal number systems!", dwLine, qwPos );
+
+                if ( lol_lexer_number_has_trailing(pLexer) )
+                    return lol_lexer_err( pLexer, "Invalid number literal", dwLine, qwPos );
+            }
+
+            else if ( lol_lexer_number_has_trailing(pLexer) ) {
+                return lol_lexer_err( pLexer, "Invalid number literal", dwLine, qwPos );
+            }
         }
     }
 
-    szPtr = pLexer->sBuff;
+    else {
+        while ( LEXER_CANREAD(pLexer) && isdigit((LoLUChr) LEXER_READ(pLexer)) )
+            lol_lexer_walk( pLexer );
 
-    while ( LEXER_CANREAD(pLexer) && (c = LEXER_READ(pLexer)) && (isdigit((unsigned char)c) || c == LEXER_DOT) ) {
-        if ( c == LEXER_DOT )
+        if ( LEXER_CANREAD(pLexer) && LEXER_READ(pLexer) == LEXER_DOT ) {
             bFloat = LOL_TRUE;
+            lol_lexer_walk( pLexer );
 
-        qwLen++;
-        lol_lexer_walk( pLexer );
+            if ( !LEXER_CANREAD(pLexer) || !isdigit((LoLUChr) LEXER_READ(pLexer)) )
+                return lol_lexer_err( pLexer, "Invalid floating-point literal", dwLine, qwPos );
+
+            while ( LEXER_CANREAD(pLexer) && isdigit((LoLUChr) LEXER_READ(pLexer)) )
+                lol_lexer_walk( pLexer );
+        }
+
+        if ( lol_lexer_number_has_trailing(pLexer) )
+            return lol_lexer_err( pLexer, "Invalid number literal", dwLine, qwPos );
     }
 
-    if ( bFloat && nBase != 10 )
-        return lol_lexer_err( pLexer, "floats can't be used with non-decimal number systems!", dwLine, qwPos );
+    qwLen = (LoLQWord) ( pLexer->sBuff - szPtr );
+    if ( !qwLen || qwLen > SIZE_MAX - 1 )
+        return lol_lexer_err( pLexer, "Invalid number literal", dwLine, qwPos );
 
-    if ( !(szNum = (LoLStr) malloc(qwLen + 1)) )
+    if ( !(szNum = (LoLStr) malloc((size_t) qwLen + 1)) )
         return lol_lexer_err( pLexer, "Out Of Memory", dwLine, qwPos );
 
-    memcpy( szNum, szPtr, qwLen );
-    *( szNum + qwLen ) = LEXER_NUL;
+    memcpy( szNum, szPtr, (size_t) qwLen );
+    szNum[ qwLen ] = LEXER_NUL;
 
-    if ( !(value = (LoLQWord) malloc(sizeof(LoLQWord))) ) {
+    if ( !(value = (LoLQWord) malloc(bFloat ? sizeof(LoLFloat) : sizeof(LoLQWord))) ) {
         free( szNum );
         return lol_lexer_err( pLexer, "Out Of Memory", dwLine, qwPos );
     }
 
+    errno = 0;
     if ( bFloat )
-        *( (LoLFloat *) value ) = strtod( szNum, LOL_NULL );
+        *( (LoLFloat *) value ) = strtod( szNum, &szEnd );
+    
+    else
+        *( (LoLQWord *) value ) = strtoull( (nBase == 16 || nBase == 2) ? szNum + 2 : szNum, &szEnd, nBase );
 
-    else 
-        *( (LoLQWord *) value ) = strtoull( szNum, LOL_NULL, nBase );
+    if ( szEnd != szNum + qwLen || errno == ERANGE ) {
+        free( szNum );
+        free( (LoLPtr) value );
+        return lol_lexer_err( pLexer, (bFloat) ? "Invalid floating-point literal" : "Invalid number literal", dwLine, qwPos );
+    }
 
     free( szNum );
-        
     return lol_lexer_mktok( pLexer, bFloat ? TOK_FLOAT : TOK_INT, (LoLValue) value, dwLine, qwPos );
 }
-
 
 LoLexer *lol_lexer(LoLStr sLoLSrc, LoLQWord qwSrcSize) {
     LoLexer *pLex;
@@ -400,10 +478,10 @@ LoLToken *lol_lexer_scan(LoLexer *pLexer) {
 
     c = LEXER_READ( pLexer );
 
-    if ( isalpha((unsigned char)c) || c == LEXER_USCORE )
+    if ( isalpha((LoLUChr)c) || c == LEXER_USCORE )
         return lol_lexer_identifier( pLexer, pLexer->dwLine, pLexer->qwPos );
 
-    else if ( isdigit((unsigned char)c) )
+    else if ( isdigit((LoLUChr)c) )
         return lol_lexer_number( pLexer, pLexer->dwLine, pLexer->qwPos );
 
     else if ( c == LEXER_DQUOTE || c == LEXER_SQUOTE )
@@ -615,7 +693,7 @@ LoLToken *lol_lexer_scanpath(LoLexer *pLexer) {
     while ( 
         LEXER_CANREAD(pLexer) && 
         ( c = LEXER_READ(pLexer) ) && (
-            isalnum((unsigned char)c) || c == LEXER_USCORE ||
+            isalnum((LoLUChr)c) || c == LEXER_USCORE ||
            c == LEXER_DOT || c == LEXER_FORWARD_SLASH || c == LEXER_DASH
         )
     ) {
